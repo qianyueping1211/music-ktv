@@ -8,7 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -42,7 +41,7 @@ object AppleTvColors {
     val GlassFill = Color(0x991C1C24)
     val GlassBorder = Color(0x2EFFFFFF)
     val TextPrimary = Color(0xFFF5F5F7)
-    val TextSecondary = Color(0x99EBEBF5)
+    val TextSecondary = Color(0xBCEBEBF5)
     val AppleRed = Color(0xFFFA2D48)
     val AppleBlue = Color(0xFF0A84FF)
     val AppleGreen = Color(0xFF30D158)
@@ -72,42 +71,13 @@ fun AppleAmbientBackground(coverUrl: String?) {
                     .alpha(0.42f)
             )
         }
-        // Layered Apple Music Sing radial cinema scrims
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x45FA2D48), Color.Transparent),
-                        center = Offset(220f, 120f),
-                        radius = 900f
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x3D0A84FF), Color.Transparent),
-                        center = Offset(1680f, 920f),
-                        radius = 980f
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xAA07070B),
-                            Color(0x880B0B12),
-                            Color(0xCC07070B)
-                        )
-                    )
-                )
-        )
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.radialGradient(listOf(Color(0x774C2058), Color.Transparent),
+                Offset(size.width * .15f, 0f), size.width * .74f))
+            drawRect(Brush.radialGradient(listOf(Color(0x77203979), Color.Transparent),
+                Offset(size.width * .96f, size.height * .85f), size.width * .68f))
+            drawRect(Brush.verticalGradient(listOf(Color(0x2207070B), Color(0x8807070B))))
+        }
     }
 }
 
@@ -141,7 +111,7 @@ fun AppleTvFocusButton(
     val focused by interactionSource.collectIsFocusedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1.0f,
+        targetValue = if (focused) 1.055f else 1.0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tvFocusScale"
     )
@@ -161,7 +131,6 @@ fun AppleTvFocusButton(
     Surface(
         modifier = modifier
             .scale(scale)
-            .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         shape = RoundedCornerShape(999.dp),
         color = bgColor,
@@ -176,6 +145,7 @@ fun AppleTvFocusButton(
                 text = text,
                 color = textColor,
                 fontSize = 16.sp,
+                maxLines = 1,
                 fontWeight = FontWeight.SemiBold
             )
         }
