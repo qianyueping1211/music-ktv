@@ -9,7 +9,28 @@
 
 歌号是字符串，例如 00502291。库里的 filename 不是可播放链接。两个文件都不存视频、账号或会员权限。音乐服务读目录，下载后的 MKV 单独保存在 downloads/igeba/歌曲编号/ 下。
 
-## 检查与更新
+## 直接同步 i歌霸在线曲库
+
+已有 igeba_catalog.db 时，优先使用此方式。把 deploy 目录放在 NAS 上，在该目录运行以下命令。需要 Python 3.9+，在虚拟环境中安装拼音依赖即可。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'pypinyin>=0.50,<1'
+.venv/bin/python sync_igeba.py
+.venv/bin/python sync_igeba.py --apply --restart
+```
+
+默认使用 /vol1/1000/Docker/music-ktv/data/catalog，也可通过 --dir 指定目录。无参数时仅检查各语种计数。--apply 完整拉取歌曲、歌手、歌单和排行榜，在临时副本上重建索引。--restart 仅在实际替换后调用 docker restart music-ktv-server，运行账户需要相应权限。手工重启可省略此选项。此过程不改动歌手头像库、下载目录或用户点唱记录。
+
+如需定期更新，在 NAS 计划任务中选择每周一次的空闲时段，执行下行命令，将路径改为实际源码目录。避免并发运行。全量同步会请求约两百页，目录有变化时重启会短暂中断播放。
+
+```sh
+cd /vol1/1000/Docker/music-ktv/deploy && .venv/bin/python sync_igeba.py --apply --restart
+```
+
+目录接口使用 HTTP，仅请求公开元数据，不发送账号或密码。检查分页数量、重复编号、语种首条及计数、SQLite 完整性和关键表行数。若表行数下降超过 10%，中止替换。个别歌单多报一首时核对旧库和变更后的分页，无法确认则停止。旧文件留在 catalog/backups 下，按需清理备份。上游下架或未返回的编号可能从新目录消失。已下载文件仍可从本地曲库点唱。
+
+## 从麦动快照初始化或恢复
 
 在 NAS 源码目录的 deploy 下使用 Python 3.9+。默认目录为 /vol1/1000/Docker/music-ktv/data/catalog，可用 --dir 修改。服务保持只读挂载。
 
@@ -25,7 +46,7 @@ python3 update_catalog.py --apply && docker restart music-ktv-server
 
 脚本校验 Git 文件哈希、SQLite 完整性、表字段及快照日期。变更前将旧文件复制到 catalog/backups/时间戳/，再按文件原子替换。回滚时停止 server，将对应备份复制回 catalog，然后启动 server。服务只在启动时打开数据库。不需要重新下载已有 MV。不要把自动更新任务指向不受信任的仓库。
 
-## 部署本地分支
+## 部署本地构建
 
 将完整源码复制到 NAS，进入 deploy 目录。确认 docker-compose.yml 中的数据目录与当前部署一致，尤其是 data/db、downloads、cache、catalog。覆盖文件 compose.igeba.yml 使用本地构建的镜像。若现有 NAS 不使用 /dev/dri，请沿用现有设备映射。请勿直接用未包含改动的远端 latest 镜像测试。
 
