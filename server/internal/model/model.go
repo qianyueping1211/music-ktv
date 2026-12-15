@@ -73,4 +73,5 @@ type Settings struct {
 	YouTubeProxy   string `json:"youtube_proxy"`
 	AutoSeparate   bool   `json:"auto_separate"`
 	ServerName     string `json:"server_name"`
+	AsrURL         string `json:"asr_url"`
 }

@@ -1,11 +1,15 @@
 package com.musicktv.tv
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,16 +25,55 @@ import com.musicktv.tv.player.KtvPlayerEngine
 import com.musicktv.tv.ui.ConnectScreen
 import com.musicktv.tv.ui.IdleScreen
 import com.musicktv.tv.ui.KtvPlayerScreen
+import com.musicktv.tv.voice.VoiceRecorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var client: ServerClient
     private lateinit var engine: KtvPlayerEngine
+    private val voiceRecorder = VoiceRecorder()
 
     private val showControlsState = mutableStateOf(false)
     private val showQrState = mutableStateOf(true)
     private val serverUrlState = mutableStateOf("")
+    private val isListeningState = mutableStateOf(false)
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            triggerVoiceCapture()
+        } else {
+            client.showVoiceBanner("未授予麦克风权限，无法语音点歌")
+        }
+    }
+
+    private fun triggerVoiceCapture() {
+        if (voiceRecorder.isRecording) {
+            voiceRecorder.stop()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        lifecycleScope.launch {
+            isListeningState.value = true
+            val wav = voiceRecorder.recordWav16k(5000L)
+            isListeningState.value = false
+            if (wav == null) {
+                client.showVoiceBanner("未检测到有效语音，请靠近麦克风重试")
+                return@launch
+            }
+            client.showVoiceBanner("识别中...")
+            val msg = client.sendVoiceCommand(wav)
+            client.showVoiceBanner(msg)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,8 +95,17 @@ class MainActivity : ComponentActivity() {
             val serverUrl by serverUrlState
             val connected by client.connected.collectAsState()
             val roomState by client.roomState.collectAsState()
+            val voiceBanner by client.voiceBanner.collectAsState()
+            val isListening by isListeningState
             var showControls by showControlsState
             var showQr by showQrState
+
+            LaunchedEffect(voiceBanner) {
+                if (!voiceBanner.isNullOrBlank()) {
+                    delay(4200)
+                    client.showVoiceBanner(null)
+                }
+            }
 
             var discovered by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
             var scanning by remember { mutableStateOf(false) }
@@ -163,6 +215,9 @@ class MainActivity : ComponentActivity() {
                     IdleScreen(
                         serverUrl = serverUrl,
                         connected = connected,
+                        isListening = isListening,
+                        voiceBanner = voiceBanner,
+                        onVoiceClick = { triggerVoiceCapture() },
                         onChangeServer = openSetup
                     )
                 }
@@ -177,6 +232,9 @@ class MainActivity : ComponentActivity() {
                         engine = engine,
                         showControls = showControls,
                         showQr = showQr,
+                        isListening = isListening,
+                        voiceBanner = voiceBanner,
+                        onVoiceClick = { triggerVoiceCapture() },
                         onTogglePlay = { client.sendControl("toggle_play") },
                         onReplay = { client.sendControl("replay") },
                         onNext = { client.sendControl("next") },
@@ -197,6 +255,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (serverUrlState.value.isNotBlank() &&
+            (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
+        ) {
+            triggerVoiceCapture()
+            return true
+        }
         val hasSong = client.roomState.value.current != null && serverUrlState.value.isNotBlank()
         if (hasSong) {
             when (keyCode) {

@@ -168,6 +168,9 @@ fun ConnectScreen(
 fun IdleScreen(
     serverUrl: String,
     connected: Boolean,
+    isListening: Boolean,
+    voiceBanner: String?,
+    onVoiceClick: () -> Unit,
     onChangeServer: () -> Unit
 ) {
     val mobileUrl = "$serverUrl/m/"
@@ -175,6 +178,7 @@ fun IdleScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         AppleAmbientBackground(coverUrl = null)
+        VoiceBannerOverlay(banner = voiceBanner, isListening = isListening)
 
         Row(
             modifier = Modifier
@@ -199,16 +203,23 @@ fun IdleScreen(
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "手机扫码即可点歌、搜索本地 MP3 与在线 MV、切换 AI 伴奏与导唱。",
+                    text = "手机扫码或直接语音点歌，支持本地 MP3 歌词秀、在线 MV 与 AI 伴奏导唱。",
                     color = AppleTvColors.TextSecondary,
                     fontSize = 22.sp,
                     lineHeight = 32.sp
                 )
                 Spacer(modifier = Modifier.height(34.dp))
-                AppleTvFocusButton(
-                    text = "切换 NAS 服务器",
-                    onClick = onChangeServer
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    AppleTvFocusButton(
+                        text = if (isListening) "⏹ 结束聆听" else "🎙️ 语音点歌",
+                        accent = true,
+                        onClick = onVoiceClick
+                    )
+                    AppleTvFocusButton(
+                        text = "切换 NAS 服务器",
+                        onClick = onChangeServer
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(48.dp))
@@ -258,6 +269,9 @@ fun KtvPlayerScreen(
     engine: KtvPlayerEngine,
     showControls: Boolean,
     showQr: Boolean,
+    isListening: Boolean,
+    voiceBanner: String?,
+    onVoiceClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onReplay: () -> Unit,
     onNext: () -> Unit,
@@ -341,6 +355,9 @@ fun KtvPlayerScreen(
             }
         }
 
+        // Top-center Apple TV Siri-style Voice Feedback Banner
+        VoiceBannerOverlay(banner = voiceBanner, isListening = isListening)
+
         // Bottom-right compact glass QR card
         if (showQr && miniQr != null) {
             AppleGlassCard(
@@ -414,6 +431,12 @@ fun KtvPlayerScreen(
                         text = modeText,
                         onClick = onCycleAudioMode,
                         padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = if (isListening) "⏹ 结束" else "🎙️ 语音",
+                        accent = isListening,
+                        onClick = onVoiceClick,
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
                     )
                     AppleTvFocusButton(
                         text = if (showQr) "隐藏码" else "显示码",
@@ -603,6 +626,40 @@ private fun AppleMusicSingStage(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun VoiceBannerOverlay(banner: String?, isListening: Boolean) {
+    val displayText = when {
+        isListening -> "🎙️ 正在聆听... 请说出歌名或播控指令"
+        !banner.isNullOrBlank() -> "🎙️ $banner"
+        else -> null
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 24.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        AnimatedVisibility(
+            visible = displayText != null,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 }
+        ) {
+            AppleGlassCard(
+                cornerRadius = 999.dp,
+                fillColor = if (isListening) Color(0xDDFA2D48) else Color(0xDD1A1A26)
+            ) {
+                Text(
+                    text = displayText ?: "",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp)
+                )
             }
         }
     }

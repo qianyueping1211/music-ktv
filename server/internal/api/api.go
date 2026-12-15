@@ -77,6 +77,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/online/search", s.handleOnlineSearch)
 	mux.HandleFunc("POST /api/online/download", s.handleOnlineDownload)
 
+	// Voice KTV (SenseVoice /asr_ktv integration)
+	mux.HandleFunc("POST /api/voice/ktv", s.handleVoiceKTV)
+
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
 	mux.HandleFunc("POST /api/internal/task-callback", s.handleTaskCallback)

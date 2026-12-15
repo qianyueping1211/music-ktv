@@ -12,8 +12,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -35,6 +37,13 @@ class ServerClient(private val scope: CoroutineScope) {
 
     private val _roomState = MutableStateFlow(RoomState())
     val roomState: StateFlow<RoomState> = _roomState
+
+    private val _voiceBanner = MutableStateFlow<String?>(null)
+    val voiceBanner: StateFlow<String?> = _voiceBanner
+
+    fun showVoiceBanner(text: String?) {
+        _voiceBanner.value = text
+    }
 
     private var baseUrl: String = ""
     private var ws: WebSocket? = null
@@ -68,9 +77,18 @@ class ServerClient(private val scope: CoroutineScope) {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val env = JSONObject(text)
-                    if (env.optString("type") == "room_state") {
-                        env.optJSONObject("data")?.let {
+                    when (env.optString("type")) {
+                        "room_state" -> env.optJSONObject("data")?.let {
                             _roomState.value = JsonParsers.parseRoomState(it)
+                        }
+                        "voice_toast" -> env.optJSONObject("data")?.let { d ->
+                            val msg = d.optString("message", "")
+                            val spoken = d.optString("text", "")
+                            _voiceBanner.value = when {
+                                spoken.isNotBlank() && msg.isNotBlank() -> "「$spoken」 → $msg"
+                                msg.isNotBlank() -> msg
+                                else -> null
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -119,6 +137,28 @@ class ServerClient(private val scope: CoroutineScope) {
             if (vocalVolume != null) put("vocal_volume", vocalVolume.toDouble())
         }
         ws?.send(payload.toString())
+    }
+
+    suspend fun sendVoiceCommand(wavBytes: ByteArray): String = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext "未连接 NAS 服务端"
+        try {
+            val body = wavBytes.toRequestBody("audio/wav".toMediaType())
+            val req = Request.Builder()
+                .url("$baseUrl/api/voice/ktv")
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: ""
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    return@withContext obj?.optString("error")?.ifBlank { "语音识别失败 (${resp.code})" }
+                        ?: "语音识别失败 (${resp.code})"
+                }
+                obj?.optString("message")?.ifBlank { "已执行语音指令" } ?: "已执行语音指令"
+            }
+        } catch (e: Exception) {
+            "语音请求失败：${e.message}"
+        }
     }
 
     suspend fun fetchLyrics(songId: String): List<LrcLine> = withContext(Dispatchers.IO) {

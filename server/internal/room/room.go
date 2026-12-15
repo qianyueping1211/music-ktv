@@ -23,9 +23,11 @@ type Client struct {
 }
 
 type Manager struct {
-	mu      sync.RWMutex
-	state   model.RoomState
-	clients map[*Client]bool
+	mu         sync.RWMutex
+	state      model.RoomState
+	history    []model.QueueItem
+	preMuteVol float64
+	clients    map[*Client]bool
 }
 
 func NewManager() *Manager {
@@ -37,7 +39,9 @@ func NewManager() *Manager {
 			MasterVolume: 0.85,
 			UpdatedAt:    time.Now().UnixMilli(),
 		},
-		clients: make(map[*Client]bool),
+		history:    make([]model.QueueItem, 0),
+		preMuteVol: 0.85,
+		clients:    make(map[*Client]bool),
 	}
 }
 
@@ -209,6 +213,12 @@ func (m *Manager) ClearQueue() model.RoomState {
 
 func (m *Manager) Next() model.RoomState {
 	m.mu.Lock()
+	if m.state.Current != nil {
+		m.history = append(m.history, *m.state.Current)
+		if len(m.history) > 30 {
+			m.history = m.history[len(m.history)-30:]
+		}
+	}
 	if len(m.state.Queue) > 0 {
 		next := m.state.Queue[0]
 		m.state.Queue = m.state.Queue[1:]
@@ -228,6 +238,119 @@ func (m *Manager) Next() model.RoomState {
 	m.mu.Unlock()
 	m.BroadcastEvent("room_state", snap)
 	return snap
+}
+
+func (m *Manager) Prev() (model.RoomState, bool) {
+	m.mu.Lock()
+	if len(m.history) == 0 {
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, false
+	}
+	prev := m.history[len(m.history)-1]
+	m.history = m.history[:len(m.history)-1]
+	if m.state.Current != nil {
+		m.state.Queue = append([]model.QueueItem{*m.state.Current}, m.state.Queue...)
+	}
+	m.state.Current = &prev
+	m.state.IsPlaying = true
+	m.state.PositionMs = 0
+	m.state.DurationMs = prev.Song.DurationMs
+	m.applyDefaultAudioModeLocked(&prev.Song)
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap, true
+}
+
+func (m *Manager) SetPlaying(playing bool) model.RoomState {
+	m.mu.Lock()
+	if m.state.Current != nil {
+		m.state.IsPlaying = playing
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) ToggleVocal() model.RoomState {
+	m.mu.Lock()
+	if m.state.AudioMode == "accompaniment" {
+		m.state.AudioMode = "original"
+		m.state.VocalVolume = 1.0
+	} else {
+		m.state.AudioMode = "accompaniment"
+		m.state.VocalVolume = 0.0
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) StepMasterVolume(delta float64) model.RoomState {
+	m.mu.Lock()
+	v := m.state.MasterVolume + delta
+	if v < 0 {
+		v = 0
+	}
+	if v > 1 {
+		v = 1
+	}
+	m.state.MasterVolume = v
+	if v > 0.01 {
+		m.preMuteVol = v
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SetMuted(muted bool) model.RoomState {
+	m.mu.Lock()
+	if muted {
+		if m.state.MasterVolume > 0.01 {
+			m.preMuteVol = m.state.MasterVolume
+		}
+		m.state.MasterVolume = 0
+	} else {
+		restore := m.preMuteVol
+		if restore <= 0.05 {
+			restore = 0.85
+		}
+		m.state.MasterVolume = restore
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) TopLatestQueueItem() (model.RoomState, string) {
+	m.mu.Lock()
+	if len(m.state.Queue) < 2 {
+		title := ""
+		if len(m.state.Queue) == 1 {
+			title = m.state.Queue[0].Song.Title
+		}
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, title
+	}
+	last := m.state.Queue[len(m.state.Queue)-1]
+	m.state.Queue = append([]model.QueueItem{last}, m.state.Queue[:len(m.state.Queue)-1]...)
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap, last.Song.Title
 }
 
 func (m *Manager) Replay() model.RoomState {

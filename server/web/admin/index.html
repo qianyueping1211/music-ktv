@@ -71,6 +71,9 @@
     <label class="field">服务名称 (TV 端发现显示)
       <input id="serverName" type="text" placeholder="Music KTV" />
     </label>
+    <label class="field">语音识别服务地址 (SenseVoice /asr_ktv)
+      <input id="asrUrl" type="text" placeholder="http://192.168.3.11:8780" />
+    </label>
     <label class="field">B站 Cookie (可选，填入后支持 1080P 高码率拉流)
       <textarea id="biliCookie" rows="2" placeholder="SESSDATA=..."></textarea>
     </label>
@@ -100,6 +103,7 @@ async function refresh() {
   document.getElementById('stSongs').textContent = songs.total ?? 0;
   document.getElementById('stWorker').textContent = health.worker?.status === 'ok' ? '在线' : '离线';
   document.getElementById('serverName').value = cfg.server_name || 'Music KTV';
+  document.getElementById('asrUrl').value = cfg.asr_url || 'http://192.168.3.11:8780';
   document.getElementById('biliCookie').value = cfg.bilibili_cookie || '';
   document.getElementById('ytProxy').value = cfg.youtube_proxy || '';
   document.getElementById('autoSep').checked = !!cfg.auto_separate;
@@ -134,6 +138,7 @@ async function saveSettings() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       server_name: document.getElementById('serverName').value.trim() || 'Music KTV',
+      asr_url: document.getElementById('asrUrl').value.trim() || 'http://192.168.3.11:8780',
       bilibili_cookie: document.getElementById('biliCookie').value.trim(),
       youtube_proxy: document.getElementById('ytProxy').value.trim(),
       youtube_enabled: !!document.getElementById('ytProxy').value.trim(),

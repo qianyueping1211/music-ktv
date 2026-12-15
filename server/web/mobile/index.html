@@ -52,6 +52,16 @@
     background: rgba(255,255,255,0.08); border: 0.5px solid var(--border);
     color: var(--muted);
   }
+  .voice-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    font-size: 12px; font-weight: 600; color: #fff;
+    background: rgba(250, 45, 72, 0.22); border: 0.5px solid rgba(250, 45, 72, 0.5);
+  }
+  .voice-btn.rec {
+    background: var(--accent); border-color: #fff;
+    box-shadow: 0 0 16px rgba(250, 45, 72, 0.7);
+  }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: #6e6e73; }
   .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
 
@@ -181,7 +191,10 @@
 <header>
   <div class="head-row">
     <h1 id="pageTitle">点歌台</h1>
-    <div class="pill"><span id="tvDot" class="dot"></span><span id="tvLabel">等待 TV</span></div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="voiceBtn" class="voice-btn" onclick="toggleVoiceRecord()">🎙️ 语音</button>
+      <div class="pill"><span id="tvDot" class="dot"></span><span id="tvLabel">等待 TV</span></div>
+    </div>
   </div>
 </header>
 
@@ -509,6 +522,8 @@ function connectWS() {
         renderRoom();
       } else if (msg.type === 'library_updated') {
         loadLocalSongs(document.getElementById('localSearch').value);
+      } else if (msg.type === 'voice_toast') {
+        if (msg.data?.message) toast('🎙️ ' + msg.data.message);
       } else if (msg.type === 'task_update') {
         const t = msg.data;
         tasks = tasks.filter(x => x.id !== t.id);
@@ -537,6 +552,93 @@ document.getElementById('localSearch').addEventListener('input', (e) => {
 document.getElementById('onlineSearch').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') doOnlineSearch();
 });
+
+// ---- SenseVoice 16kHz Mono WAV Recorder ----
+let voiceCtx = null, voiceStream = null, voiceProc = null, voiceChunks = [], voiceTimer = null, isRec = false;
+
+async function toggleVoiceRecord() {
+  if (isRec) { stopVoiceRecord(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast('当前浏览器需 HTTPS 才允许麦克风，或直接使用创维 TV 端语音点歌');
+    return;
+  }
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    voiceCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = voiceCtx.createMediaStreamSource(voiceStream);
+    voiceProc = voiceCtx.createScriptProcessor(4096, 1, 1);
+    voiceChunks = [];
+    voiceProc.onaudioprocess = (e) => {
+      if (!isRec) return;
+      voiceChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    src.connect(voiceProc);
+    voiceProc.connect(voiceCtx.destination);
+    isRec = true;
+    const btn = document.getElementById('voiceBtn');
+    btn.classList.add('rec');
+    btn.textContent = '⏹ 结束';
+    toast('请说出点歌或播控口令...');
+    voiceTimer = setTimeout(() => { if (isRec) stopVoiceRecord(); }, 6000);
+  } catch (e) {
+    toast('无法打开麦克风：' + e.message);
+  }
+}
+
+async function stopVoiceRecord() {
+  if (!isRec) return;
+  isRec = false;
+  clearTimeout(voiceTimer);
+  const btn = document.getElementById('voiceBtn');
+  btn.classList.remove('rec');
+  btn.textContent = '🎙️ 识别中';
+  const sampleRate = voiceCtx ? voiceCtx.sampleRate : 48000;
+  try { voiceProc?.disconnect(); voiceStream?.getTracks().forEach(t => t.stop()); await voiceCtx?.close(); } catch {}
+  try {
+    const wavBlob = encodeWav16k(voiceChunks, sampleRate);
+    const res = await fetch('/api/voice/ktv', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wavBlob });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '语音识别失败');
+    toast('🎙️ ' + (data.message || '已执行'));
+    if (data.online_query) {
+      switchTab('online');
+      document.getElementById('onlineSearch').value = data.online_query;
+      doOnlineSearch();
+    } else if (data.intent === 'music' && data.action === 'search' && (data.search || data.song || data.artist)) {
+      const q = data.song || data.search || data.artist;
+      switchTab('library');
+      document.getElementById('localSearch').value = q;
+      loadLocalSongs(q);
+    }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.textContent = '🎙️ 语音';
+  }
+}
+
+function encodeWav16k(chunks, inRate) {
+  let len = 0; chunks.forEach(c => len += c.length);
+  const merged = new Float32Array(len);
+  let off = 0; chunks.forEach(c => { merged.set(c, off); off += c.length; });
+  const outRate = 16000;
+  const ratio = inRate / outRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.byteLength);
+  const v = new DataView(buf);
+  const wStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  wStr(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); wStr(8, 'WAVE');
+  wStr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wStr(36, 'data'); v.setUint32(40, pcm.byteLength, true);
+  new Uint8Array(buf, 44).set(new Uint8Array(pcm.buffer));
+  return new Blob([buf], { type: 'audio/wav' });
+}
 
 loadLocalSongs();
 connectWS();

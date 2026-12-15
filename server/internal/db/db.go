@@ -280,6 +280,7 @@ func (s *Store) GetSettings() (model.Settings, error) {
 	def := model.Settings{
 		ServerName:   "Music KTV",
 		AutoSeparate: true,
+		AsrURL:       "http://192.168.3.11:8780",
 	}
 	var raw string
 	err := s.db.QueryRow(`SELECT value FROM kv_settings WHERE key = 'app_settings'`).Scan(&raw)
@@ -294,6 +295,9 @@ func (s *Store) GetSettings() (model.Settings, error) {
 	}
 	if def.ServerName == "" {
 		def.ServerName = "Music KTV"
+	}
+	if def.AsrURL == "" {
+		def.AsrURL = "http://192.168.3.11:8780"
 	}
 	return def, nil
 }
