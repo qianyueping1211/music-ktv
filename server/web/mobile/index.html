@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#09090d" />
+<title>Music KTV · 手机点歌台</title>
+<style>
+  :root {
+    --bg: #08080c;
+    --glass: rgba(28, 28, 36, 0.68);
+    --glass-strong: rgba(36, 36, 46, 0.82);
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f5f5f7;
+    --muted: rgba(235, 235, 245, 0.56);
+    --accent: #fa2d48;
+    --accent-soft: rgba(250, 45, 72, 0.18);
+    --blue: #0a84ff;
+    --green: #30d158;
+    --radius: 18px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding-bottom: 158px;
+    overflow-x: hidden;
+  }
+  .ambient {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(600px 420px at 15% -5%, rgba(250, 45, 72, 0.22), transparent 65%),
+      radial-gradient(520px 420px at 90% 10%, rgba(10, 132, 255, 0.18), transparent 65%),
+      radial-gradient(600px 500px at 50% 100%, rgba(110, 60, 255, 0.14), transparent 70%);
+  }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    padding: calc(env(safe-area-inset-top) + 14px) 18px 12px;
+    backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+    background: rgba(8, 8, 12, 0.72);
+    border-bottom: 0.5px solid var(--border);
+  }
+  .head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.4px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 500;
+    background: rgba(255,255,255,0.08); border: 0.5px solid var(--border);
+    color: var(--muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #6e6e73; }
+  .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  main { padding: 14px 16px; max-width: 720px; margin: 0 auto; }
+  .view { display: none; }
+  .view.active { display: block; animation: fadeIn .2s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .search-wrap {
+    display: flex; gap: 8px; align-items: center;
+    background: rgba(255,255,255,0.08); border: 0.5px solid var(--border);
+    border-radius: 14px; padding: 10px 14px; margin-bottom: 14px;
+    backdrop-filter: blur(16px);
+  }
+  .search-wrap input {
+    flex: 1; background: none; border: none; outline: none;
+    color: var(--text); font-size: 15px;
+  }
+  .search-wrap input::placeholder { color: var(--muted); }
+  .btn-sm {
+    background: var(--accent); color: #fff; border: none; border-radius: 10px;
+    padding: 7px 13px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-ghost {
+    background: rgba(255,255,255,0.09); color: var(--text); border: 0.5px solid var(--border);
+    border-radius: 10px; padding: 7px 11px; font-size: 12px; font-weight: 500; cursor: pointer;
+  }
+  .btn-sm:active, .btn-ghost:active { transform: scale(0.96); opacity: 0.85; }
+
+  .segmented {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+    background: rgba(255,255,255,0.07); padding: 3px; border-radius: 12px;
+    margin-bottom: 12px; border: 0.5px solid var(--border);
+  }
+  .segmented button {
+    background: transparent; color: var(--muted); border: none;
+    border-radius: 9px; padding: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: all .18s ease;
+  }
+  .segmented button.active {
+    background: rgba(255,255,255,0.16); color: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+  }
+
+  .song-list { display: flex; flex-direction: column; gap: 10px; }
+  .song-card {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--glass); border: 0.5px solid var(--border);
+    border-radius: var(--radius); padding: 10px 12px;
+    backdrop-filter: blur(20px);
+  }
+  .cover {
+    width: 52px; height: 52px; border-radius: 12px; object-fit: cover; flex-shrink: 0;
+    background: linear-gradient(135deg, rgba(250,45,72,0.35), rgba(10,132,255,0.35));
+    display: flex; align-items: center; justify-content: center; font-size: 20px;
+  }
+  .meta { flex: 1; min-width: 0; }
+  .title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .badge {
+    font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px;
+    background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.82);
+  }
+  .badge.ai { background: rgba(48, 209, 88, 0.18); color: #63e688; }
+  .badge.mv { background: rgba(10, 132, 255, 0.22); color: #64b5ff; }
+  .actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+  .card {
+    background: var(--glass); border: 0.5px solid var(--border);
+    border-radius: 22px; padding: 18px; backdrop-filter: blur(24px); margin-bottom: 14px;
+  }
+  .card h3 { margin: 0 0 12px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+  .ctrl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .ctrl-btn {
+    background: rgba(255,255,255,0.09); border: 0.5px solid var(--border); color: var(--text);
+    border-radius: 16px; padding: 16px 8px; font-size: 14px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer;
+  }
+  .ctrl-btn.primary { background: var(--accent); border-color: transparent; }
+  .ctrl-btn.selected { background: var(--accent-soft); border-color: var(--accent); color: #ff6b81; }
+  .slider-row { margin-top: 14px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input[type=range] {
+    width: 100%; accent-color: var(--accent); height: 6px;
+  }
+
+  .mini-player {
+    position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 74px);
+    max-width: 696px; margin: 0 auto; z-index: 30;
+    background: var(--glass-strong); border: 0.5px solid rgba(255,255,255,0.16);
+    border-radius: 18px; padding: 10px 14px;
+    backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
+    display: flex; align-items: center; gap: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .mini-player.hidden { display: none; }
+  .tabbar {
+    position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px);
+    max-width: 696px; margin: 0 auto; z-index: 30;
+    background: rgba(22, 22, 28, 0.86); border: 0.5px solid rgba(255,255,255,0.14);
+    border-radius: 22px; padding: 6px;
+    backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+  .tab {
+    background: none; border: none; color: var(--muted); padding: 8px 4px;
+    border-radius: 16px; font-size: 11px; font-weight: 600; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+  }
+  .tab.active { background: rgba(255,255,255,0.12); color: #fff; }
+  .tab span.ico { font-size: 18px; line-height: 1; }
+
+  .toast {
+    position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+    background: rgba(30,30,38,0.94); border: 0.5px solid var(--border);
+    padding: 10px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    z-index: 50; opacity: 0; pointer-events: none; transition: opacity .22s ease;
+    backdrop-filter: blur(20px);
+  }
+  .toast.show { opacity: 1; }
+  .empty { text-align: center; color: var(--muted); padding: 48px 16px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="ambient"></div>
+<header>
+  <div class="head-row">
+    <h1 id="pageTitle">点歌台</h1>
+    <div class="pill"><span id="tvDot" class="dot"></span><span id="tvLabel">等待 TV</span></div>
+  </div>
+</header>
+
+<main>
+  <!-- Tab 1: Local Library -->
+  <section id="view-library" class="view active">
+    <div class="search-wrap">
+      <span>🔍</span>
+      <input id="localSearch" type="search" placeholder="搜歌名、歌手、拼音首字母 (如 ZJL / QT)" />
+    </div>
+    <div id="localList" class="song-list"></div>
+  </section>
+
+  <!-- Tab 2: Online Search -->
+  <section id="view-online" class="view">
+    <div class="segmented">
+      <button id="srcBili" class="active" onclick="setOnlineSource('bilibili')">B站 (免广告拉流)</button>
+      <button id="srcYT" onclick="setOnlineSource('youtube')">YouTube</button>
+    </div>
+    <div class="search-wrap">
+      <span>🌐</span>
+      <input id="onlineSearch" type="search" placeholder="搜想唱的歌 (自动偏好 KTV/伴奏)" />
+      <button class="btn-sm" onclick="doOnlineSearch()">搜索</button>
+    </div>
+    <div id="onlineTasks" style="margin-bottom:12px;"></div>
+    <div id="onlineList" class="song-list">
+      <div class="empty">输入歌名搜索 B站 或 YouTube，点击下载会自动入库并分离伴奏</div>
+    </div>
+  </section>
+
+  <!-- Tab 3: Queue -->
+  <section id="view-queue" class="view">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <span style="color:var(--muted);font-size:13px;" id="queueCount">已点 0 首</span>
+      <button class="btn-ghost" onclick="clearQueue()">清空队列</button>
+    </div>
+    <div id="queueList" class="song-list"></div>
+  </section>
+
+  <!-- Tab 4: Remote -->
+  <section id="view-remote" class="view">
+    <div class="card">
+      <h3>正在演唱</h3>
+      <div id="remoteNow" style="font-size:18px;font-weight:700;">暂无播放</div>
+      <div id="remoteArtist" style="font-size:13px;color:var(--muted);margin-top:4px;">去曲库点一首歌吧</div>
+    </div>
+    <div class="card">
+      <h3>播放控制</h3>
+      <div class="ctrl-grid">
+        <button class="ctrl-btn" onclick="control('replay')"><span>↺</span>重唱</button>
+        <button class="ctrl-btn primary" id="btnPlayPause" onclick="control('toggle_play')"><span>⏯</span>播放/暂停</button>
+        <button class="ctrl-btn" onclick="control('next')"><span>⏭</span>切歌</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>原唱 / 导唱 / 伴唱</h3>
+      <div class="ctrl-grid">
+        <button class="ctrl-btn" id="modeOriginal" onclick="setAudioMode('original')"><span>🎤</span>原唱</button>
+        <button class="ctrl-btn" id="modeGuide" onclick="setAudioMode('guide')"><span>✨</span>导唱</button>
+        <button class="ctrl-btn" id="modeAccomp" onclick="setAudioMode('accompaniment')"><span>🎵</span>纯伴奏</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>人声比例 (导唱微调)</span><span id="vocalVal">100%</span></div>
+        <input id="vocalSlider" type="range" min="0" max="100" value="100" oninput="onVocalSlider(this.value)" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>主音量</span><span id="masterVal">85%</span></div>
+        <input id="masterSlider" type="range" min="0" max="100" value="85" oninput="onMasterSlider(this.value)" />
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="miniPlayer" class="mini-player hidden">
+  <div style="flex:1;min-width:0;" onclick="switchTab('remote')">
+    <div id="miniTitle" class="title">-</div>
+    <div id="miniSub" class="sub">-</div>
+  </div>
+  <button class="btn-ghost" onclick="cycleAudioMode()" id="miniModeBtn">原唱</button>
+  <button class="btn-sm" onclick="control('next')">切歌</button>
+</div>
+
+<nav class="tabbar">
+  <button class="tab active" data-tab="library" onclick="switchTab('library')"><span class="ico">🎵</span>曲库</button>
+  <button class="tab" data-tab="online" onclick="switchTab('online')"><span class="ico">☁️</span>在线</button>
+  <button class="tab" data-tab="queue" onclick="switchTab('queue')"><span class="ico">📋</span>已点</button>
+  <button class="tab" data-tab="remote" onclick="switchTab('remote')"><span class="ico">🎛️</span>遥控</button>
+</nav>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let roomState = { queue: [], audio_mode: 'original', vocal_volume: 1, master_volume: 0.85 };
+let onlineSource = 'bilibili';
+let searchTimer = null;
+let tasks = [];
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.getElementById('view-' + name).classList.add('active');
+  const titles = { library: '点歌台', online: '在线搜歌', queue: '已点歌单', remote: '遥控面板' };
+  document.getElementById('pageTitle').textContent = titles[name] || '点歌台';
+  if (name === 'online') loadTasks();
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '请求失败');
+  return data;
+}
+
+async function loadLocalSongs(q = '') {
+  try {
+    const data = await api('/api/songs?limit=100&q=' + encodeURIComponent(q));
+    const list = document.getElementById('localList');
+    if (!data.items || data.items.length === 0) {
+      list.innerHTML = '<div class="empty">没有找到歌曲。可以在「在线」搜索下载，或在 /admin 触发扫库</div>';
+      return;
+    }
+    list.innerHTML = data.items.map(s => `
+      <div class="song-card">
+        ${s.has_cover ? `<img class="cover" src="/api/covers/${s.id}" loading="lazy" />` : `<div class="cover">${s.media_type === 'video' ? '🎬' : '🎵'}</div>`}
+        <div class="meta">
+          <div class="title">${esc(s.title)}</div>
+          <div class="sub">
+            <span>${esc(s.artist || '未知歌手')}</span>
+            <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? 'MV' : 'MP3'}</span>
+            ${(s.has_stems || s.dual_track_mv) ? '<span class="badge ai">AI伴奏就绪</span>' : ''}
+          </div>
+        </div>
+        <div class="actions">
+          ${(!s.has_stems && !s.dual_track_mv) ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
+          <button class="btn-sm" onclick="addSong('${s.id}')">点歌</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) { toast(e.message); }
+}
+
+async function addSong(id) {
+  try {
+    await api('/api/room/queue', { method: 'POST', body: JSON.stringify({ song_id: id }) });
+    toast('已加入点歌单');
+  } catch (e) { toast(e.message); }
+}
+
+async function separateSong(id) {
+  try {
+    await api('/api/songs/' + id + '/separate', { method: 'POST' });
+    toast('已提交后台 AI 伴奏分离');
+  } catch (e) { toast(e.message); }
+}
+
+function setOnlineSource(src) {
+  onlineSource = src;
+  document.getElementById('srcBili').classList.toggle('active', src === 'bilibili');
+  document.getElementById('srcYT').classList.toggle('active', src === 'youtube');
+}
+
+async function doOnlineSearch() {
+  const q = document.getElementById('onlineSearch').value.trim();
+  if (!q) return;
+  const list = document.getElementById('onlineList');
+  list.innerHTML = '<div class="empty">正在搜索 ' + (onlineSource === 'bilibili' ? 'B站' : 'YouTube') + '...</div>';
+  try {
+    const data = await api(`/api/online/search?source=${onlineSource}&q=${encodeURIComponent(q)}`);
+    if (!data.items || data.items.length === 0) {
+      list.innerHTML = '<div class="empty">未找到相关结果</div>';
+      return;
+    }
+    list.innerHTML = data.items.map((item, idx) => `
+      <div class="song-card">
+        ${item.thumbnail ? `<img class="cover" src="${esc(item.thumbnail)}" loading="lazy" />` : `<div class="cover">🎬</div>`}
+        <div class="meta">
+          <div class="title">${esc(item.title)}</div>
+          <div class="sub">
+            <span>${esc(item.uploader || '')}</span>
+            <span class="badge">${fmtDur(item.duration)}</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn-sm" onclick="downloadOnline(${idx})">下载入库</button>
+        </div>
+      </div>
+    `).join('');
+    window._onlineItems = data.items;
+  } catch (e) {
+    list.innerHTML = `<div class="empty">搜索失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function downloadOnline(idx) {
+  const item = (window._onlineItems || [])[idx];
+  if (!item) return;
+  try {
+    await api('/api/online/download', {
+      method: 'POST',
+      body: JSON.stringify({ url: item.url, title: item.title, artist: item.uploader, source: item.source })
+    });
+    toast('已加入下载队列');
+    loadTasks();
+  } catch (e) { toast(e.message); }
+}
+
+async function loadTasks() {
+  try {
+    const data = await api('/api/tasks');
+    tasks = (data.items || []).filter(t => t.status === 'queued' || t.status === 'running');
+    renderTasks();
+  } catch {}
+}
+
+function renderTasks() {
+  const el = document.getElementById('onlineTasks');
+  if (!tasks.length) { el.innerHTML = ''; return; }
+  el.innerHTML = tasks.map(t => `
+    <div class="song-card" style="margin-bottom:8px;">
+      <div class="meta">
+        <div class="title">${esc(t.title || t.type)}</div>
+        <div class="sub">${esc(t.message || t.status)} · ${t.progress}%</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function topQueue(qid) { await api(`/api/room/queue/${qid}/top`, { method: 'POST' }); }
+async function removeQueue(qid) { await api(`/api/room/queue/${qid}`, { method: 'DELETE' }); }
+async function clearQueue() { await api('/api/room/queue', { method: 'DELETE' }); }
+
+async function control(action, extra = {}) {
+  try { await api('/api/room/control', { method: 'POST', body: JSON.stringify({ action, ...extra }) }); }
+  catch (e) { toast(e.message); }
+}
+function setAudioMode(mode) { control('audio_mode', { audio_mode: mode }); }
+function cycleAudioMode() {
+  const order = ['original', 'guide', 'accompaniment'];
+  const next = order[(order.indexOf(roomState.audio_mode) + 1) % order.length];
+  setAudioMode(next);
+}
+function onVocalSlider(v) {
+  document.getElementById('vocalVal').textContent = v + '%';
+  clearTimeout(window._vs);
+  window._vs = setTimeout(() => control('vocal_volume', { vocal_volume: v / 100 }), 80);
+}
+function onMasterSlider(v) {
+  document.getElementById('masterVal').textContent = v + '%';
+  clearTimeout(window._ms);
+  window._ms = setTimeout(() => control('master_volume', { master_volume: v / 100 }), 80);
+}
+
+function renderRoom() {
+  const tvDot = document.getElementById('tvDot');
+  const tvLabel = document.getElementById('tvLabel');
+  tvDot.classList.toggle('on', !!roomState.tv_connected);
+  tvLabel.textContent = roomState.tv_connected ? 'TV 已连接' : '等待 TV';
+
+  const cur = roomState.current;
+  const mini = document.getElementById('miniPlayer');
+  if (cur) {
+    mini.classList.remove('hidden');
+    document.getElementById('miniTitle').textContent = cur.song.title;
+    document.getElementById('miniSub').textContent = (cur.song.artist || '未知歌手') + (roomState.is_playing ? ' · 播放中' : ' · 已暂停');
+    document.getElementById('remoteNow').textContent = cur.song.title;
+    document.getElementById('remoteArtist').textContent = cur.song.artist || '未知歌手';
+  } else {
+    mini.classList.add('hidden');
+    document.getElementById('remoteNow').textContent = '暂无播放';
+    document.getElementById('remoteArtist').textContent = '去曲库点一首歌吧';
+  }
+
+  const modeLabels = { original: '原唱', guide: '导唱', accompaniment: '伴奏' };
+  document.getElementById('miniModeBtn').textContent = modeLabels[roomState.audio_mode] || '原唱';
+  document.getElementById('modeOriginal').classList.toggle('selected', roomState.audio_mode === 'original');
+  document.getElementById('modeGuide').classList.toggle('selected', roomState.audio_mode === 'guide');
+  document.getElementById('modeAccomp').classList.toggle('selected', roomState.audio_mode === 'accompaniment');
+
+  const vPct = Math.round((roomState.vocal_volume ?? 1) * 100);
+  document.getElementById('vocalSlider').value = vPct;
+  document.getElementById('vocalVal').textContent = vPct + '%';
+
+  const mPct = Math.round((roomState.master_volume ?? 0.85) * 100);
+  document.getElementById('masterSlider').value = mPct;
+  document.getElementById('masterVal').textContent = mPct + '%';
+
+  const q = roomState.queue || [];
+  document.getElementById('queueCount').textContent = `已点 ${q.length} 首`;
+  const qEl = document.getElementById('queueList');
+  if (!q.length) {
+    qEl.innerHTML = '<div class="empty">队列为空，去曲库点歌吧</div>';
+  } else {
+    qEl.innerHTML = q.map((item, i) => `
+      <div class="song-card">
+        <div class="cover" style="font-size:15px;font-weight:700;">${i + 1}</div>
+        <div class="meta">
+          <div class="title">${esc(item.song.title)}</div>
+          <div class="sub">${esc(item.song.artist || '未知歌手')}</div>
+        </div>
+        <div class="actions">
+          ${i > 0 ? `<button class="btn-ghost" onclick="topQueue('${item.queue_id}')">顶歌</button>` : ''}
+          <button class="btn-ghost" onclick="removeQueue('${item.queue_id}')">删除</button>
+        </div>
+      </div>
+    `).join('');
+  }
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws?role=mobile`);
+  ws.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'room_state') {
+        roomState = msg.data;
+        renderRoom();
+      } else if (msg.type === 'library_updated') {
+        loadLocalSongs(document.getElementById('localSearch').value);
+      } else if (msg.type === 'task_update') {
+        const t = msg.data;
+        tasks = tasks.filter(x => x.id !== t.id);
+        if (t.status === 'queued' || t.status === 'running') tasks.unshift(t);
+        else if (t.status === 'completed') toast(`完成：${t.title || t.type}`);
+        renderTasks();
+      }
+    } catch {}
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function fmtDur(sec) {
+  if (!sec) return '';
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+document.getElementById('localSearch').addEventListener('input', (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadLocalSongs(e.target.value), 180);
+});
+document.getElementById('onlineSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') doOnlineSearch();
+});
+
+loadLocalSongs();
+connectWS();
+</script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+package com.musicktv.tv.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Song(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val mediaType: String, // "audio" or "video"
+    val durationMs: Long,
+    val hasCover: Boolean,
+    val hasLyrics: Boolean,
+    val hasStems: Boolean,
+    val dualTrackMv: Boolean,
+    val source: String
+)
+
+data class QueueItem(
+    val queueId: String,
+    val song: Song,
+    val addedBy: String
+)
+
+data class RoomState(
+    val current: QueueItem? = null,
+    val queue: List<QueueItem> = emptyList(),
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val audioMode: String = "original", // "original", "guide", "accompaniment"
+    val vocalVolume: Float = 1.0f,
+    val masterVolume: Float = 0.85f,
+    val replayNonce: Long = 0L,
+    val seekNonce: Long = 0L,
+    val seekTargetMs: Long = 0L
+)
+
+data class DiscoveredServer(
+    val name: String,
+    val host: String,
+    val port: Int
+) {
+    val baseUrl: String get() = "http://$host:$port"
+}
+
+data class LrcLine(
+    val timeMs: Long,
+    val text: String
+)
+
+object JsonParsers {
+    fun parseSong(obj: JSONObject): Song = Song(
+        id = obj.optString("id"),
+        title = obj.optString("title", "未知歌曲"),
+        artist = obj.optString("artist", ""),
+        album = obj.optString("album", ""),
+        mediaType = obj.optString("media_type", "audio"),
+        durationMs = obj.optLong("duration_ms", 0L),
+        hasCover = obj.optBoolean("has_cover", false),
+        hasLyrics = obj.optBoolean("has_lyrics", false),
+        hasStems = obj.optBoolean("has_stems", false),
+        dualTrackMv = obj.optBoolean("dual_track_mv", false),
+        source = obj.optString("source", "local")
+    )
+
+    fun parseQueueItem(obj: JSONObject): QueueItem = QueueItem(
+        queueId = obj.optString("queue_id"),
+        song = parseSong(obj.optJSONObject("song") ?: JSONObject()),
+        addedBy = obj.optString("added_by", "")
+    )
+
+    fun parseRoomState(obj: JSONObject): RoomState {
+        val currentObj = obj.optJSONObject("current")
+        val queueArr = obj.optJSONArray("queue") ?: JSONArray()
+        val list = mutableListOf<QueueItem>()
+        for (i in 0 until queueArr.length()) {
+            queueArr.optJSONObject(i)?.let { list.add(parseQueueItem(it)) }
+        }
+        return RoomState(
+            current = currentObj?.let { parseQueueItem(it) },
+            queue = list,
+            isPlaying = obj.optBoolean("is_playing", false),
+            positionMs = obj.optLong("position_ms", 0L),
+            durationMs = obj.optLong("duration_ms", 0L),
+            audioMode = obj.optString("audio_mode", "original"),
+            vocalVolume = obj.optDouble("vocal_volume", 1.0).toFloat(),
+            masterVolume = obj.optDouble("master_volume", 0.85).toFloat(),
+            replayNonce = obj.optLong("replay_nonce", 0L),
+            seekNonce = obj.optLong("seek_nonce", 0L),
+            seekTargetMs = obj.optLong("seek_target_ms", 0L)
+        )
+    }
+
+    private val lrcRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+
+    fun parseLrc(raw: String): List<LrcLine> {
+        if (raw.isBlank()) return emptyList()
+        val out = mutableListOf<LrcLine>()
+        for (line in raw.lines()) {
+            val matches = lrcRegex.findAll(line).toList()
+            if (matches.isEmpty()) continue
+            val text = line.replace(lrcRegex, "").trim()
+            if (text.isEmpty()) continue
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracStr = m.groupValues[3]
+                val ms = when (fracStr.length) {
+                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100
+                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10
+                    3 -> fracStr.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                out.add(LrcLine(timeMs = min * 60_000 + sec * 1_000 + ms, text = text))
+            }
+        }
+        return out.sortedBy { it.timeMs }
+    }
+}

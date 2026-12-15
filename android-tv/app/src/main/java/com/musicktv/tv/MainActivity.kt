@@ -1,0 +1,251 @@
+package com.musicktv.tv
+
+import android.content.Context
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.musicktv.tv.model.DiscoveredServer
+import com.musicktv.tv.model.LrcLine
+import com.musicktv.tv.net.ServerClient
+import com.musicktv.tv.player.KtvPlayerEngine
+import com.musicktv.tv.ui.ConnectScreen
+import com.musicktv.tv.ui.IdleScreen
+import com.musicktv.tv.ui.KtvPlayerScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var client: ServerClient
+    private lateinit var engine: KtvPlayerEngine
+
+    private val showControlsState = mutableStateOf(false)
+    private val showQrState = mutableStateOf(true)
+    private val serverUrlState = mutableStateOf("")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val prefs = getSharedPreferences("music_ktv_prefs", Context.MODE_PRIVATE)
+        serverUrlState.value = prefs.getString("server_url", "") ?: ""
+
+        client = ServerClient(lifecycleScope)
+        engine = KtvPlayerEngine(this) {
+            client.sendEnded()
+        }
+
+        if (serverUrlState.value.isNotBlank()) {
+            client.connect(serverUrlState.value)
+        }
+
+        setContent {
+            val serverUrl by serverUrlState
+            val connected by client.connected.collectAsState()
+            val roomState by client.roomState.collectAsState()
+            var showControls by showControlsState
+            var showQr by showQrState
+
+            var discovered by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
+            var scanning by remember { mutableStateOf(false) }
+
+            var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
+            var positionMs by remember { mutableLongStateOf(0L) }
+            var durationMs by remember { mutableLongStateOf(0L) }
+
+            var loadedQueueId by remember { mutableStateOf<String?>(null) }
+            var loadedHasStems by remember { mutableStateOf(false) }
+            var lastReplayNonce by remember { mutableLongStateOf(0L) }
+            var lastSeekNonce by remember { mutableLongStateOf(0L) }
+
+            LaunchedEffect(serverUrl) {
+                if (serverUrl.isBlank()) {
+                    scanning = true
+                    discovered = client.discoverLanServers()
+                    scanning = false
+                }
+            }
+
+            // Sync media item when current song or stem availability changes
+            LaunchedEffect(roomState.current?.queueId, roomState.current?.song?.hasStems, serverUrl) {
+                val cur = roomState.current
+                if (cur == null || serverUrl.isBlank()) {
+                    loadedQueueId = null
+                    lyrics = emptyList()
+                    engine.clear()
+                } else if (cur.queueId != loadedQueueId || cur.song.hasStems != loadedHasStems) {
+                    val keepPos = if (cur.queueId == loadedQueueId) engine.currentPositionMs else 0L
+                    loadedQueueId = cur.queueId
+                    loadedHasStems = cur.song.hasStems
+                    engine.loadSong(serverUrl, cur.song, roomState.isPlaying)
+                    if (keepPos > 0L) engine.seekTo(keepPos)
+                    engine.applyAudioMix(roomState.audioMode, roomState.vocalVolume, roomState.masterVolume)
+                    lyrics = if (cur.song.mediaType == "audio") client.fetchLyrics(cur.song.id) else emptyList()
+                }
+            }
+
+            // Sync play/pause & audio mix
+            LaunchedEffect(roomState.isPlaying, roomState.audioMode, roomState.vocalVolume, roomState.masterVolume) {
+                engine.setPlaying(roomState.isPlaying)
+                engine.applyAudioMix(roomState.audioMode, roomState.vocalVolume, roomState.masterVolume)
+            }
+
+            // Sync replay & seek commands
+            LaunchedEffect(roomState.replayNonce) {
+                if (roomState.replayNonce != lastReplayNonce && roomState.replayNonce > 0) {
+                    lastReplayNonce = roomState.replayNonce
+                    engine.seekTo(0L)
+                    engine.setPlaying(true)
+                }
+            }
+            LaunchedEffect(roomState.seekNonce) {
+                if (roomState.seekNonce != lastSeekNonce && roomState.seekNonce > 0) {
+                    lastSeekNonce = roomState.seekNonce
+                    engine.seekTo(roomState.seekTargetMs)
+                }
+            }
+
+            // Smooth lyric ticker + vocal stem drift sync + progress heartbeat
+            LaunchedEffect(loadedQueueId) {
+                var tick = 0
+                while (loadedQueueId != null) {
+                    positionMs = engine.currentPositionMs
+                    durationMs = engine.durationMs
+                    engine.syncVocalDrift()
+                    if (tick % 6 == 0) {
+                        client.sendProgress(positionMs, durationMs, engine.isActuallyPlaying)
+                    }
+                    tick++
+                    delay(160)
+                }
+            }
+
+            val connectTo: (String) -> Unit = { url ->
+                val clean = url.trim().trimEnd('/')
+                prefs.edit().putString("server_url", clean).apply()
+                serverUrlState.value = clean
+                client.connect(clean)
+            }
+
+            val openSetup: () -> Unit = {
+                client.disconnect()
+                engine.clear()
+                serverUrlState.value = ""
+            }
+
+            when {
+                serverUrl.isBlank() -> {
+                    ConnectScreen(
+                        discovered = discovered,
+                        initialUrl = prefs.getString("server_url", "") ?: "",
+                        scanning = scanning,
+                        onRescan = {
+                            lifecycleScope.launch {
+                                scanning = true
+                                discovered = client.discoverLanServers()
+                                scanning = false
+                            }
+                        },
+                        onConnect = connectTo
+                    )
+                }
+
+                roomState.current == null -> {
+                    IdleScreen(
+                        serverUrl = serverUrl,
+                        connected = connected,
+                        onChangeServer = openSetup
+                    )
+                }
+
+                else -> {
+                    KtvPlayerScreen(
+                        serverUrl = serverUrl,
+                        roomState = roomState,
+                        lyrics = lyrics,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        engine = engine,
+                        showControls = showControls,
+                        showQr = showQr,
+                        onTogglePlay = { client.sendControl("toggle_play") },
+                        onReplay = { client.sendControl("replay") },
+                        onNext = { client.sendControl("next") },
+                        onCycleAudioMode = {
+                            val next = when (roomState.audioMode) {
+                                "original" -> "guide"
+                                "guide" -> "accompaniment"
+                                else -> "original"
+                            }
+                            client.sendControl("audio_mode", audioMode = next)
+                        },
+                        onToggleQr = { showQr = !showQr },
+                        onChangeServer = openSetup
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val hasSong = client.roomState.value.current != null && serverUrlState.value.isNotBlank()
+        if (hasSong) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!showControlsState.value) {
+                        showControlsState.value = true
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (showControlsState.value) {
+                        showControlsState.value = false
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    client.sendControl("toggle_play")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    client.sendControl("next")
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (!showControlsState.value) {
+                        client.sendControl("toggle_play")
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (!showControlsState.value) {
+                        client.sendControl("next")
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (!showControlsState.value) {
+                        client.sendControl("replay")
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        client.disconnect()
+        engine.release()
+    }
+}

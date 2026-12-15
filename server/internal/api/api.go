@@ -1,0 +1,595 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/musicktv/music-ktv/server/internal/db"
+	"github.com/musicktv/music-ktv/server/internal/lyrics"
+	"github.com/musicktv/music-ktv/server/internal/model"
+	"github.com/musicktv/music-ktv/server/internal/room"
+	"github.com/musicktv/music-ktv/server/internal/scanner"
+	"github.com/musicktv/music-ktv/server/internal/workerclient"
+	"github.com/musicktv/music-ktv/server/web"
+)
+
+type Server struct {
+	store    *db.Store
+	scanner  *scanner.Scanner
+	lyrics   *lyrics.Service
+	room     *room.Manager
+	worker   *workerclient.Client
+	cacheDir string
+	upgrader websocket.Upgrader
+}
+
+func New(store *db.Store, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
+	return &Server{
+		store:    store,
+		scanner:  sc,
+		lyrics:   ly,
+		room:     rm,
+		worker:   wk,
+		cacheDir: cacheDir,
+		upgrader: websocket.Upgrader{
+			CheckOrigin: func(r *http.Request) bool { return true },
+		},
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Health & Info
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+
+	// Songs & Library
+	mux.HandleFunc("GET /api/songs", s.handleListSongs)
+	mux.HandleFunc("GET /api/songs/{id}", s.handleGetSong)
+	mux.HandleFunc("POST /api/songs/{id}/separate", s.handleSeparateSong)
+
+	// Media Streaming (HTTP Range supported by http.ServeFile)
+	mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
+	mux.HandleFunc("GET /api/media/{id}/vocals", s.handleStemVocals)
+	mux.HandleFunc("GET /api/media/{id}/instrumental", s.handleStemInstrumental)
+	mux.HandleFunc("GET /api/covers/{id}", s.handleCover)
+	mux.HandleFunc("GET /api/lyrics/{id}", s.handleLyrics)
+
+	// Room & Playback Control
+	mux.HandleFunc("GET /api/room", s.handleGetRoom)
+	mux.HandleFunc("POST /api/room/queue", s.handleQueueAdd)
+	mux.HandleFunc("POST /api/room/queue/{qid}/top", s.handleQueueTop)
+	mux.HandleFunc("DELETE /api/room/queue/{qid}", s.handleQueueRemove)
+	mux.HandleFunc("DELETE /api/room/queue", s.handleQueueClear)
+	mux.HandleFunc("POST /api/room/control", s.handleRoomControl)
+
+	// Online Search & Download
+	mux.HandleFunc("GET /api/online/search", s.handleOnlineSearch)
+	mux.HandleFunc("POST /api/online/download", s.handleOnlineDownload)
+
+	// Tasks & Internal Worker Callback
+	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
+	mux.HandleFunc("POST /api/internal/task-callback", s.handleTaskCallback)
+
+	// Admin
+	mux.HandleFunc("POST /api/admin/scan", s.handleAdminScan)
+	mux.HandleFunc("POST /api/admin/separate-all", s.handleAdminSeparateAll)
+	mux.HandleFunc("GET /api/admin/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/admin/settings", s.handleSaveSettings)
+
+	// WebSocket
+	mux.HandleFunc("GET /ws", s.handleWS)
+
+	// Embedded Web UIs (/m mobile remote, /admin dashboard)
+	mobileFS, _ := fs.Sub(web.Assets, "mobile")
+	adminFS, _ := fs.Sub(web.Assets, "admin")
+	mux.Handle("/m/", http.StripPrefix("/m/", http.FileServer(http.FS(mobileFS))))
+	mux.HandleFunc("GET /m", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/m/", http.StatusFound)
+	})
+	mux.Handle("/admin/", http.StripPrefix("/admin/", http.FileServer(http.FS(adminFS))))
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/m/", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	return withCORS(mux)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	wkHealth, err := s.worker.Health()
+	if err != nil {
+		wkHealth = map[string]any{"status": "offline", "error": err.Error()}
+	}
+	cfg, _ := s.store.GetSettings()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
+		"server_name": cfg.ServerName,
+		"scanning":    s.scanner.IsScanning(),
+		"worker":      wkHealth,
+	})
+}
+
+func (s *Server) handleListSongs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	mediaType := r.URL.Query().Get("type")
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	songs, total, err := s.store.ListSongs(q, mediaType, limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": songs,
+		"total": total,
+	})
+}
+
+func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	song, err := s.store.GetSong(id)
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "song not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, song)
+}
+
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	song, err := s.store.GetSong(r.PathValue("id"))
+	if err != nil || song == nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, song.FilePath)
+}
+
+func (s *Server) handleStemVocals(w http.ResponseWriter, r *http.Request) {
+	p := filepath.Join(s.cacheDir, "stems", r.PathValue("id"), "vocals.m4a")
+	if _, err := os.Stat(p); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) handleStemInstrumental(w http.ResponseWriter, r *http.Request) {
+	p := filepath.Join(s.cacheDir, "stems", r.PathValue("id"), "instrumental.m4a")
+	if _, err := os.Stat(p); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
+	p := filepath.Join(s.cacheDir, "covers", r.PathValue("id")+".jpg")
+	if _, err := os.Stat(p); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
+	song, err := s.store.GetSong(r.PathValue("id"))
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "song not found")
+		return
+	}
+	lrc, ok := s.lyrics.GetOrFetch(song)
+	if ok && !song.HasLyrics {
+		_ = s.store.SetSongLyrics(song.ID, true)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"song_id": song.ID,
+		"found":   ok,
+		"lrc":     lrc,
+	})
+}
+
+func (s *Server) handleGetRoom(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.room.State())
+}
+
+func (s *Server) handleQueueAdd(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SongID  string `json:"song_id"`
+		AddedBy string `json:"added_by"`
+		PlayNow bool   `json:"play_now"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	song, err := s.store.GetSong(body.SongID)
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "song not found")
+		return
+	}
+	if body.AddedBy == "" {
+		body.AddedBy = "手机点歌"
+	}
+	state := s.room.AddSong(*song, body.AddedBy, body.PlayNow)
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleQueueTop(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.room.TopQueueItem(r.PathValue("qid")))
+}
+
+func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.room.RemoveQueueItem(r.PathValue("qid")))
+}
+
+func (s *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.room.ClearQueue())
+}
+
+func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action       string  `json:"action"`
+		AudioMode    string  `json:"audio_mode"`
+		VocalVolume  float64 `json:"vocal_volume"`
+		MasterVolume float64 `json:"master_volume"`
+		PositionMs   int64   `json:"position_ms"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var state model.RoomState
+	switch body.Action {
+	case "next":
+		state = s.room.Next()
+	case "replay":
+		state = s.room.Replay()
+	case "toggle_play":
+		state = s.room.TogglePlay()
+	case "seek":
+		state = s.room.Seek(body.PositionMs)
+	case "audio_mode":
+		state = s.room.SetAudioMode(body.AudioMode)
+	case "vocal_volume":
+		state = s.room.SetVocalVolume(body.VocalVolume)
+	case "master_volume":
+		state = s.room.SetMasterVolume(body.MasterVolume)
+	default:
+		writeErr(w, http.StatusBadRequest, "unknown action")
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []model.OnlineResult{}})
+		return
+	}
+	source := r.URL.Query().Get("source")
+	if source != "youtube" {
+		source = "bilibili"
+	}
+	cfg, _ := s.store.GetSettings()
+	proxy := ""
+	if source == "youtube" {
+		proxy = cfg.YouTubeProxy
+	}
+	items, err := s.worker.Search(q, source, 12, proxy)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL          string `json:"url"`
+		Title        string `json:"title"`
+		Artist       string `json:"artist"`
+		Source       string `json:"source"`
+		AutoSeparate *bool  `json:"auto_separate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.URL == "" {
+		writeErr(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	cfg, _ := s.store.GetSettings()
+	autoSep := cfg.AutoSeparate
+	if body.AutoSeparate != nil {
+		autoSep = *body.AutoSeparate
+	}
+	jobID := newJobID()
+	task := model.Task{
+		ID:       jobID,
+		Type:     "download",
+		Status:   "queued",
+		Progress: 0,
+		Message:  "等待下载",
+		Title:    body.Title,
+		Source:   body.Source,
+	}
+	_ = s.store.UpsertTask(task)
+	s.room.BroadcastEvent("task_update", task)
+
+	proxy := ""
+	cookie := ""
+	if body.Source == "bilibili" {
+		cookie = cfg.BilibiliCookie
+	} else if body.Source == "youtube" {
+		proxy = cfg.YouTubeProxy
+	}
+
+	err := s.worker.StartDownload(workerclient.DownloadRequest{
+		JobID:        jobID,
+		URL:          body.URL,
+		Title:        body.Title,
+		Artist:       body.Artist,
+		Source:       body.Source,
+		AutoSeparate: autoSep,
+		Cookie:       cookie,
+		Proxy:        proxy,
+	})
+	if err != nil {
+		task.Status = "failed"
+		task.Message = err.Error()
+		_ = s.store.UpsertTask(task)
+		s.room.BroadcastEvent("task_update", task)
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Server) handleSeparateSong(w http.ResponseWriter, r *http.Request) {
+	song, err := s.store.GetSong(r.PathValue("id"))
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "song not found")
+		return
+	}
+	task, err := s.enqueueSeparation(song)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Server) enqueueSeparation(song *model.Song) (model.Task, error) {
+	jobID := newJobID()
+	task := model.Task{
+		ID:       jobID,
+		Type:     "separate",
+		Status:   "queued",
+		Progress: 0,
+		Message:  "排队等待 AI 伴奏分离",
+		SongID:   song.ID,
+		Title:    song.Title,
+		Source:   song.Source,
+	}
+	_ = s.store.UpsertTask(task)
+	s.room.BroadcastEvent("task_update", task)
+
+	err := s.worker.StartSeparate(workerclient.SeparateRequest{
+		JobID:     jobID,
+		SongID:    song.ID,
+		FilePath:  song.FilePath,
+		MediaType: song.MediaType,
+		Title:     song.Title,
+	})
+	if err != nil {
+		task.Status = "failed"
+		task.Message = err.Error()
+		_ = s.store.UpsertTask(task)
+		s.room.BroadcastEvent("task_update", task)
+		return task, err
+	}
+	return task, nil
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := s.store.ListTasks(40)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": tasks})
+}
+
+func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		JobID       string `json:"job_id"`
+		Type        string `json:"type"`
+		Status      string `json:"status"`
+		Progress    int    `json:"progress"`
+		Message     string `json:"message"`
+		SongID      string `json:"song_id"`
+		Title       string `json:"title"`
+		Source      string `json:"source"`
+		HasStems    bool   `json:"has_stems"`
+		DualTrackMV bool   `json:"dual_track_mv"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid callback")
+		return
+	}
+	task := model.Task{
+		ID:       body.JobID,
+		Type:     body.Type,
+		Status:   body.Status,
+		Progress: body.Progress,
+		Message:  body.Message,
+		SongID:   body.SongID,
+		Title:    body.Title,
+		Source:   body.Source,
+	}
+	_ = s.store.UpsertTask(task)
+	s.room.BroadcastEvent("task_update", task)
+
+	if body.Status == "completed" {
+		if body.Type == "separate" && body.SongID != "" {
+			_ = s.store.SetSongStems(body.SongID, body.HasStems, body.DualTrackMV)
+			if song, err := s.store.GetSong(body.SongID); err == nil && song != nil {
+				s.room.RefreshSongMetadata(*song)
+			}
+		}
+		if body.Type == "download" {
+			go func() {
+				_, _ = s.scanner.ScanAll()
+				s.room.BroadcastEvent("library_updated", map[string]any{"ts": time.Now().UnixMilli()})
+			}()
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminScan(w http.ResponseWriter, r *http.Request) {
+	go func() {
+		count, _ := s.scanner.ScanAll()
+		s.room.BroadcastEvent("library_updated", map[string]any{"count": count})
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+}
+
+func (s *Server) handleAdminSeparateAll(w http.ResponseWriter, r *http.Request) {
+	songs, _, err := s.store.ListSongs("", "audio", 200, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	queued := 0
+	for i := range songs {
+		if !songs[i].HasStems {
+			if _, err := s.enqueueSeparation(&songs[i]); err == nil {
+				queued++
+			}
+		}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"queued": queued})
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	var cfg model.Settings
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.store.SaveSettings(cfg); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	role := r.URL.Query().Get("role")
+	if role != "tv" {
+		role = "mobile"
+	}
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	client := s.room.Register(conn, role)
+	defer s.room.Unregister(client)
+
+	for {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var msg struct {
+			Type        string  `json:"type"`
+			PositionMs  int64   `json:"position_ms"`
+			DurationMs  int64   `json:"duration_ms"`
+			IsPlaying   bool    `json:"is_playing"`
+			Action      string  `json:"action"`
+			AudioMode   string  `json:"audio_mode"`
+			VocalVolume float64 `json:"vocal_volume"`
+		}
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			continue
+		}
+		switch msg.Type {
+		case "tv_progress":
+			s.room.UpdateProgress(msg.PositionMs, msg.DurationMs, msg.IsPlaying)
+		case "tv_ended":
+			s.room.Next()
+		case "control":
+			switch msg.Action {
+			case "next":
+				s.room.Next()
+			case "replay":
+				s.room.Replay()
+			case "toggle_play":
+				s.room.TogglePlay()
+			case "audio_mode":
+				s.room.SetAudioMode(msg.AudioMode)
+			case "vocal_volume":
+				s.room.SetVocalVolume(msg.VocalVolume)
+			}
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func newJobID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func LogStartup(addr string) {
+	log.Printf("[music-ktv] server listening on %s (mobile: /m, admin: /admin)", addr)
+}

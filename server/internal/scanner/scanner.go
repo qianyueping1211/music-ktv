@@ -1,0 +1,272 @@
+package scanner
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/dhowden/tag"
+	"github.com/mozillazg/go-pinyin"
+	"github.com/musicktv/music-ktv/server/internal/db"
+	"github.com/musicktv/music-ktv/server/internal/model"
+)
+
+var audioExts = map[string]bool{
+	".mp3":  true,
+	".flac": true,
+	".m4a":  true,
+	".wav":  true,
+	".aac":  true,
+	".ogg":  true,
+}
+
+var videoExts = map[string]bool{
+	".mp4":  true,
+	".mkv":  true,
+	".webm": true,
+	".mpg":  true,
+	".mpeg": true,
+}
+
+type Scanner struct {
+	store        *db.Store
+	musicDir     string
+	downloadsDir string
+	cacheDir     string
+	mu           sync.Mutex
+	scanning     bool
+}
+
+func New(store *db.Store, musicDir, downloadsDir, cacheDir string) *Scanner {
+	return &Scanner{
+		store:        store,
+		musicDir:     musicDir,
+		downloadsDir: downloadsDir,
+		cacheDir:     cacheDir,
+	}
+}
+
+func (s *Scanner) IsScanning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scanning
+}
+
+func (s *Scanner) ScanAll() (int, error) {
+	s.mu.Lock()
+	if s.scanning {
+		s.mu.Unlock()
+		return 0, nil
+	}
+	s.scanning = true
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.mu.Unlock()
+	}()
+
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "covers"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
+
+	seen := make(map[string]bool)
+	count := 0
+
+	dirs := []struct {
+		path   string
+		source string
+	}{
+		{s.musicDir, "local"},
+		{s.downloadsDir, "online"},
+	}
+
+	for _, d := range dirs {
+		if d.path == "" {
+			continue
+		}
+		if _, err := os.Stat(d.path); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(d.path, func(p string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			mediaType := ""
+			if audioExts[ext] {
+				mediaType = "audio"
+			} else if videoExts[ext] {
+				mediaType = "video"
+			} else {
+				return nil
+			}
+
+			song := s.buildSong(p, ext, mediaType, d.source)
+			seen[song.ID] = true
+			if err := s.store.UpsertSong(song); err != nil {
+				log.Printf("[scanner] upsert %s failed: %v", p, err)
+				return nil
+			}
+			count++
+			return nil
+		})
+		if err != nil {
+			log.Printf("[scanner] walk %s error: %v", d.path, err)
+		}
+	}
+
+	if err := s.store.DeleteMissingSongs(seen); err != nil {
+		log.Printf("[scanner] cleanup missing songs failed: %v", err)
+	}
+	log.Printf("[scanner] scan finished: %d songs indexed", count)
+	return count, nil
+}
+
+func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) model.Song {
+	id := SongIDFromPath(filePath)
+	base := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
+	title, artist := ParseFilename(base)
+	album := ""
+	hasCover := false
+
+	coverPath := filepath.Join(s.cacheDir, "covers", id+".jpg")
+	if _, err := os.Stat(coverPath); err == nil {
+		hasCover = true
+	}
+
+	if mediaType == "audio" {
+		if f, err := os.Open(filePath); err == nil {
+			if m, err := tag.ReadFrom(f); err == nil {
+				if t := strings.TrimSpace(m.Title()); t != "" {
+					title = t
+				}
+				if a := strings.TrimSpace(m.Artist()); a != "" {
+					artist = a
+				}
+				album = strings.TrimSpace(m.Album())
+				if !hasCover && m.Picture() != nil && len(m.Picture().Data) > 0 {
+					if err := os.WriteFile(coverPath, m.Picture().Data, 0o644); err == nil {
+						hasCover = true
+					}
+				}
+			}
+			_ = f.Close()
+		}
+	}
+
+	if !hasCover {
+		for _, imgExt := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+			sidecarImg := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + imgExt
+			if data, err := os.ReadFile(sidecarImg); err == nil && len(data) > 0 {
+				if err := os.WriteFile(coverPath, data, 0o644); err == nil {
+					hasCover = true
+					break
+				}
+			}
+		}
+	}
+
+	hasLyrics := false
+	sidecarLrc := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
+	cachedLrc := filepath.Join(s.cacheDir, "lyrics", id+".lrc")
+	if _, err := os.Stat(sidecarLrc); err == nil {
+		hasLyrics = true
+	} else if _, err := os.Stat(cachedLrc); err == nil {
+		hasLyrics = true
+	}
+
+	stemsDir := filepath.Join(s.cacheDir, "stems", id)
+	hasStems := fileExists(filepath.Join(stemsDir, "vocals.m4a")) &&
+		fileExists(filepath.Join(stemsDir, "instrumental.m4a"))
+
+	dualTrackMV := false
+	if mediaType == "video" && strings.Contains(strings.ToLower(base), "[dual]") {
+		dualTrackMV = true
+	}
+
+	py, init := BuildPinyin(title + " " + artist)
+
+	source := defaultSource
+	lowerBase := strings.ToLower(base)
+	if strings.Contains(lowerBase, "[bilibili]") {
+		source = "bilibili"
+	} else if strings.Contains(lowerBase, "[youtube]") {
+		source = "youtube"
+	}
+
+	return model.Song{
+		ID:          id,
+		Title:       cleanDisplayTitle(title),
+		Artist:      artist,
+		Album:       album,
+		Pinyin:      py,
+		Initials:    init,
+		MediaType:   mediaType,
+		FilePath:    filePath,
+		FileExt:     ext,
+		HasCover:    hasCover,
+		HasLyrics:   hasLyrics,
+		HasStems:    hasStems,
+		DualTrackMV: dualTrackMV,
+		Source:      source,
+	}
+}
+
+func SongIDFromPath(p string) string {
+	sum := sha1.Sum([]byte(filepath.Clean(p)))
+	return hex.EncodeToString(sum[:8])
+}
+
+func ParseFilename(base string) (title, artist string) {
+	cleaned := cleanDisplayTitle(base)
+	parts := strings.SplitN(cleaned, " - ", 2)
+	if len(parts) == 2 {
+		return strings.TrimSpace(parts[1]), strings.TrimSpace(parts[0])
+	}
+	return cleaned, ""
+}
+
+func cleanDisplayTitle(s string) string {
+	replacer := strings.NewReplacer(
+		"[dual]", "", "[DUAL]", "",
+		"[bilibili]", "", "[BILIBILI]", "",
+		"[youtube]", "", "[YOUTUBE]", "",
+	)
+	return strings.TrimSpace(replacer.Replace(s))
+}
+
+func BuildPinyin(text string) (full string, initials string) {
+	args := pinyin.NewArgs()
+	args.Style = pinyin.Normal
+
+	var fullBuf strings.Builder
+	var initBuf strings.Builder
+
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			py := pinyin.Pinyin(string(r), args)
+			if len(py) > 0 && len(py[0]) > 0 {
+				word := strings.ToLower(py[0][0])
+				fullBuf.WriteString(word)
+				initBuf.WriteByte(word[0])
+			}
+		} else if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			lr := unicode.ToLower(r)
+			fullBuf.WriteRune(lr)
+			initBuf.WriteRune(lr)
+		}
+	}
+	return fullBuf.String(), initBuf.String()
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}

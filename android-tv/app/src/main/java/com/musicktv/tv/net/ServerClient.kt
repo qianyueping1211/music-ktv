@@ -1,0 +1,175 @@
+package com.musicktv.tv.net
+
+import com.musicktv.tv.model.DiscoveredServer
+import com.musicktv.tv.model.JsonParsers
+import com.musicktv.tv.model.LrcLine
+import com.musicktv.tv.model.RoomState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
+
+class ServerClient(private val scope: CoroutineScope) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected
+
+    private val _roomState = MutableStateFlow(RoomState())
+    val roomState: StateFlow<RoomState> = _roomState
+
+    private var baseUrl: String = ""
+    private var ws: WebSocket? = null
+    private var reconnectJob: Job? = null
+
+    fun connect(url: String) {
+        disconnect()
+        baseUrl = url.trim().trimEnd('/')
+        openWebSocket()
+    }
+
+    fun disconnect() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        ws?.close(1000, "disconnect")
+        ws = null
+        _connected.value = false
+    }
+
+    private fun openWebSocket() {
+        if (baseUrl.isBlank()) return
+        val wsUrl = baseUrl
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://") + "/ws?role=tv"
+        val req = Request.Builder().url(wsUrl).build()
+        ws = http.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                _connected.value = true
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val env = JSONObject(text)
+                    if (env.optString("type") == "room_state") {
+                        env.optJSONObject("data")?.let {
+                            _roomState.value = JsonParsers.parseRoomState(it)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                _connected.value = false
+                scheduleReconnect()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                _connected.value = false
+                if (code != 1000) scheduleReconnect()
+            }
+        })
+    }
+
+    private fun scheduleReconnect() {
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(2500)
+            openWebSocket()
+        }
+    }
+
+    fun sendProgress(posMs: Long, durMs: Long, isPlaying: Boolean) {
+        val payload = JSONObject().apply {
+            put("type", "tv_progress")
+            put("position_ms", posMs)
+            put("duration_ms", durMs)
+            put("is_playing", isPlaying)
+        }
+        ws?.send(payload.toString())
+    }
+
+    fun sendEnded() {
+        ws?.send(JSONObject().put("type", "tv_ended").toString())
+    }
+
+    fun sendControl(action: String, audioMode: String? = null, vocalVolume: Float? = null) {
+        val payload = JSONObject().apply {
+            put("type", "control")
+            put("action", action)
+            if (audioMode != null) put("audio_mode", audioMode)
+            if (vocalVolume != null) put("vocal_volume", vocalVolume.toDouble())
+        }
+        ws?.send(payload.toString())
+    }
+
+    suspend fun fetchLyrics(songId: String): List<LrcLine> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList()
+        try {
+            val req = Request.Builder().url("$baseUrl/api/lyrics/$songId").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val body = resp.body?.string() ?: return@withContext emptyList()
+                val obj = JSONObject(body)
+                if (!obj.optBoolean("found", false)) return@withContext emptyList()
+                JsonParsers.parseLrc(obj.optString("lrc", ""))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun discoverLanServers(): List<DiscoveredServer> = withContext(Dispatchers.IO) {
+        val results = linkedMapOf<String, DiscoveredServer>()
+        var socket: DatagramSocket? = null
+        try {
+            socket = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = 1200
+            }
+            val data = "MUSIC_KTV_DISCOVER".toByteArray()
+            val packet = DatagramPacket(
+                data, data.size, InetAddress.getByName("255.255.255.255"), 18080
+            )
+            socket.send(packet)
+
+            val deadline = System.currentTimeMillis() + 1400
+            val buf = ByteArray(512)
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    val resp = DatagramPacket(buf, buf.size)
+                    socket.receive(resp)
+                    val host = resp.address.hostAddress ?: continue
+                    val json = JSONObject(String(resp.data, 0, resp.length))
+                    val port = json.optInt("port", 8080)
+                    val name = json.optString("name", "Music KTV")
+                    results["$host:$port"] = DiscoveredServer(name, host, port)
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            socket?.close()
+        }
+        results.values.toList()
+    }
+}

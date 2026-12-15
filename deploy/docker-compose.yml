@@ -1,0 +1,46 @@
+services:
+  music-ktv-server:
+    image: ghcr.io/${GITHUB_OWNER:-qianyueping1211}/music-ktv-server:latest
+    # 如需本地源码构建，取消下面注释并注释掉 image
+    # build: ../server
+    container_name: music-ktv-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "18080:18080/udp" # 创维 TV 局域网自动发现端口
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=8080
+      - MUSIC_DIR=/data/music
+      - DOWNLOADS_DIR=/data/downloads
+      - CACHE_DIR=/data/cache
+      - DB_PATH=/data/db/music-ktv.db
+      - WORKER_URL=http://music-ktv-worker:8090
+    volumes:
+      - /vol1/1000/Music:/data/music:ro       # 改成你 NAS 存放本地 MP3 的目录（只读挂载更安全）
+      - ./data/downloads:/data/downloads      # 在线下载入库目录
+      - ./data/cache:/data/cache              # 歌词 / 封面 / AI 伴奏轨缓存
+      - ./data/db:/data/db                    # SQLite 数据库
+    depends_on:
+      - music-ktv-worker
+
+  music-ktv-worker:
+    image: ghcr.io/${GITHUB_OWNER:-qianyueping1211}/music-ktv-worker:latest
+    # build: ../worker
+    container_name: music-ktv-worker
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+      - SERVER_URL=http://music-ktv-server:8080
+      - DOWNLOADS_DIR=/data/downloads
+      - CACHE_DIR=/data/cache
+      - DEMUCS_MODEL=htdemucs
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
+    devices:
+      - /dev/dri:/dev/dri                     # 映射 Intel UHD 核显供 FFmpeg VAAPI 按需加速
+    volumes:
+      - /vol1/1000/Music:/data/music:ro       # 与 server 路径保持一致，供读取本地 MP3 拆伴奏
+      - ./data/downloads:/data/downloads
+      - ./data/cache:/data/cache
+      - ./data/models:/root/.cache/torch      # 持久化 Demucs 模型，避免重建容器重复下载

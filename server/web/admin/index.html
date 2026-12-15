@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Music KTV · 管理后台</title>
+<style>
+  :root {
+    --bg: #0b0b0f; --card: rgba(28,28,36,0.72); --border: rgba(255,255,255,0.1);
+    --text: #f5f5f7; --muted: rgba(235,235,245,0.58); --accent: #0a84ff; --red: #fa2d48; --green: #30d158;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+    background: var(--bg); color: var(--text); padding: 28px 20px 60px;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 30px; font-weight: 700; letter-spacing: -0.5px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .stat, .panel {
+    background: var(--card); border: 0.5px solid var(--border); border-radius: 18px;
+    padding: 18px; backdrop-filter: blur(20px);
+  }
+  .stat .label { font-size: 12px; color: var(--muted); }
+  .stat .val { font-size: 26px; font-weight: 700; margin-top: 6px; }
+  .panel { margin-bottom: 16px; }
+  .panel h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button {
+    background: var(--accent); color: #fff; border: none; border-radius: 11px;
+    padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: rgba(255,255,255,0.1); color: var(--text); border: 0.5px solid var(--border); }
+  label.field { display: block; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+  label.field input[type=text], label.field textarea {
+    display: block; width: 100%; margin-top: 6px;
+    background: rgba(255,255,255,0.06); border: 0.5px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; color: var(--text); font-size: 14px;
+  }
+  .task {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 0; border-bottom: 0.5px solid var(--border); font-size: 13px;
+  }
+  .task:last-child { border-bottom: none; }
+  .bar { width: 140px; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--green); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Music KTV 管理后台</h1>
+  <div class="sub">NAS 曲库索引 · Demucs AI 伴奏队列 · 在线源设置</div>
+
+  <div class="grid">
+    <div class="stat"><div class="label">曲库总数</div><div class="val" id="stSongs">-</div></div>
+    <div class="stat"><div class="label">媒体工坊 (Worker)</div><div class="val" id="stWorker">-</div></div>
+    <div class="stat"><div class="label">手机点歌地址</div><div class="val" style="font-size:16px;margin-top:12px;"><a href="/m/" style="color:#0a84ff;text-decoration:none;">/m/ 打开点歌台 ↗</a></div></div>
+  </div>
+
+  <div class="panel">
+    <h2>曲库与 AI 伴奏</h2>
+    <div class="row">
+      <button onclick="scanNow()">重新扫描 NAS 曲库</button>
+      <button class="secondary" onclick="separateAll()">批量为未分离 MP3 拆伴奏</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>系统配置</h2>
+    <label class="field">服务名称 (TV 端发现显示)
+      <input id="serverName" type="text" placeholder="Music KTV" />
+    </label>
+    <label class="field">B站 Cookie (可选，填入后支持 1080P 高码率拉流)
+      <textarea id="biliCookie" rows="2" placeholder="SESSDATA=..."></textarea>
+    </label>
+    <label class="field">YouTube 代理地址 (可选，如 http://192.168.1.2:7890)
+      <input id="ytProxy" type="text" placeholder="留空则直连" />
+    </label>
+    <label class="field" style="display:flex;align-items:center;gap:8px;color:var(--text);">
+      <input id="autoSep" type="checkbox" /> 在线下载完成后自动执行 AI 伴奏分离
+    </label>
+    <button onclick="saveSettings()">保存配置</button>
+  </div>
+
+  <div class="panel">
+    <h2>任务队列 (下载 / AI 伴奏分离)</h2>
+    <div id="taskList" style="color:var(--muted);font-size:13px;">加载中...</div>
+  </div>
+</div>
+
+<script>
+async function refresh() {
+  const [health, songs, tasks, cfg] = await Promise.all([
+    fetch('/api/health').then(r => r.json()),
+    fetch('/api/songs?limit=1').then(r => r.json()),
+    fetch('/api/tasks').then(r => r.json()),
+    fetch('/api/admin/settings').then(r => r.json()),
+  ]);
+  document.getElementById('stSongs').textContent = songs.total ?? 0;
+  document.getElementById('stWorker').textContent = health.worker?.status === 'ok' ? '在线' : '离线';
+  document.getElementById('serverName').value = cfg.server_name || 'Music KTV';
+  document.getElementById('biliCookie').value = cfg.bilibili_cookie || '';
+  document.getElementById('ytProxy').value = cfg.youtube_proxy || '';
+  document.getElementById('autoSep').checked = !!cfg.auto_separate;
+
+  const list = document.getElementById('taskList');
+  const items = tasks.items || [];
+  if (!items.length) {
+    list.innerHTML = '暂无任务记录';
+  } else {
+    list.innerHTML = items.map(t => `
+      <div class="task">
+        <div><strong>${t.title || t.type}</strong> <span style="color:var(--muted)">[${t.type} · ${t.status}] ${t.message || ''}</span></div>
+        <div class="bar"><i style="width:${t.progress || 0}%"></i></div>
+      </div>
+    `).join('');
+  }
+}
+
+async function scanNow() {
+  await fetch('/api/admin/scan', { method: 'POST' });
+  alert('已开始后台扫描曲库');
+  setTimeout(refresh, 1500);
+}
+async function separateAll() {
+  const r = await fetch('/api/admin/separate-all', { method: 'POST' }).then(x => x.json());
+  alert(`已将 ${r.queued || 0} 首 MP3 加入 AI 伴奏分离队列`);
+  refresh();
+}
+async function saveSettings() {
+  await fetch('/api/admin/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      server_name: document.getElementById('serverName').value.trim() || 'Music KTV',
+      bilibili_cookie: document.getElementById('biliCookie').value.trim(),
+      youtube_proxy: document.getElementById('ytProxy').value.trim(),
+      youtube_enabled: !!document.getElementById('ytProxy').value.trim(),
+      auto_separate: document.getElementById('autoSep').checked
+    })
+  });
+  alert('配置已保存');
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

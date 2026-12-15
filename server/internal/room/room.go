@@ -1,0 +1,389 @@
+package room
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/musicktv/music-ktv/server/internal/model"
+)
+
+type Event struct {
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
+type Client struct {
+	conn *websocket.Conn
+	role string // "tv" or "mobile"
+	send chan []byte
+}
+
+type Manager struct {
+	mu      sync.RWMutex
+	state   model.RoomState
+	clients map[*Client]bool
+}
+
+func NewManager() *Manager {
+	return &Manager{
+		state: model.RoomState{
+			Queue:        make([]model.QueueItem, 0),
+			AudioMode:    "original",
+			VocalVolume:  1.0,
+			MasterVolume: 0.85,
+			UpdatedAt:    time.Now().UnixMilli(),
+		},
+		clients: make(map[*Client]bool),
+	}
+}
+
+func (m *Manager) Register(conn *websocket.Conn, role string) *Client {
+	c := &Client{
+		conn: conn,
+		role: role,
+		send: make(chan []byte, 32),
+	}
+
+	m.mu.Lock()
+	m.clients[c] = true
+	if role == "tv" {
+		m.state.TVConnected = true
+		m.state.UpdatedAt = time.Now().UnixMilli()
+	}
+	snapshot := m.snapshotLocked()
+	m.mu.Unlock()
+
+	go c.writePump()
+
+	// Send initial snapshot directly
+	if raw, err := json.Marshal(Event{Type: "room_state", Data: snapshot}); err == nil {
+		select {
+		case c.send <- raw:
+		default:
+		}
+	}
+	if role == "tv" {
+		m.BroadcastState()
+	}
+	return c
+}
+
+func (m *Manager) Unregister(c *Client) {
+	m.mu.Lock()
+	if _, ok := m.clients[c]; !ok {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.clients, c)
+	close(c.send)
+	if c.role == "tv" {
+		hasOtherTV := false
+		for cl := range m.clients {
+			if cl.role == "tv" {
+				hasOtherTV = true
+				break
+			}
+		}
+		m.state.TVConnected = hasOtherTV
+		m.state.UpdatedAt = time.Now().UnixMilli()
+	}
+	m.mu.Unlock()
+
+	if c.role == "tv" {
+		m.BroadcastState()
+	}
+}
+
+func (c *Client) writePump() {
+	defer c.conn.Close()
+	for msg := range c.send {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(8 * time.Second))
+		if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			return
+		}
+	}
+}
+
+func (m *Manager) State() model.RoomState {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.snapshotLocked()
+}
+
+func (m *Manager) snapshotLocked() model.RoomState {
+	cp := m.state
+	cp.Queue = append([]model.QueueItem(nil), m.state.Queue...)
+	if m.state.Current != nil {
+		cur := *m.state.Current
+		cp.Current = &cur
+	}
+	return cp
+}
+
+func (m *Manager) BroadcastState() {
+	m.BroadcastEvent("room_state", m.State())
+}
+
+func (m *Manager) BroadcastEvent(eventType string, data any) {
+	raw, err := json.Marshal(Event{Type: eventType, Data: data})
+	if err != nil {
+		return
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for c := range m.clients {
+		select {
+		case c.send <- raw:
+		default:
+		}
+	}
+}
+
+func (m *Manager) AddSong(song model.Song, addedBy string, playNow bool) model.RoomState {
+	m.mu.Lock()
+	item := model.QueueItem{
+		QueueID: newID(),
+		Song:    song,
+		AddedBy: addedBy,
+		AddedAt: time.Now().UnixMilli(),
+	}
+	if m.state.Current == nil || playNow {
+		m.state.Current = &item
+		m.state.IsPlaying = true
+		m.state.PositionMs = 0
+		m.state.DurationMs = song.DurationMs
+		m.applyDefaultAudioModeLocked(&song)
+	} else {
+		m.state.Queue = append(m.state.Queue, item)
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) TopQueueItem(queueID string) model.RoomState {
+	m.mu.Lock()
+	for i, item := range m.state.Queue {
+		if item.QueueID == queueID && i > 0 {
+			m.state.Queue = append([]model.QueueItem{item}, append(m.state.Queue[:i], m.state.Queue[i+1:]...)...)
+			break
+		}
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) RemoveQueueItem(queueID string) model.RoomState {
+	m.mu.Lock()
+	for i, item := range m.state.Queue {
+		if item.QueueID == queueID {
+			m.state.Queue = append(m.state.Queue[:i], m.state.Queue[i+1:]...)
+			break
+		}
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) ClearQueue() model.RoomState {
+	m.mu.Lock()
+	m.state.Queue = make([]model.QueueItem, 0)
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) Next() model.RoomState {
+	m.mu.Lock()
+	if len(m.state.Queue) > 0 {
+		next := m.state.Queue[0]
+		m.state.Queue = m.state.Queue[1:]
+		m.state.Current = &next
+		m.state.IsPlaying = true
+		m.state.PositionMs = 0
+		m.state.DurationMs = next.Song.DurationMs
+		m.applyDefaultAudioModeLocked(&next.Song)
+	} else {
+		m.state.Current = nil
+		m.state.IsPlaying = false
+		m.state.PositionMs = 0
+		m.state.DurationMs = 0
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) Replay() model.RoomState {
+	m.mu.Lock()
+	if m.state.Current != nil {
+		m.state.PositionMs = 0
+		m.state.IsPlaying = true
+		m.state.ReplayNonce++
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) TogglePlay() model.RoomState {
+	m.mu.Lock()
+	if m.state.Current != nil {
+		m.state.IsPlaying = !m.state.IsPlaying
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) Seek(targetMs int64) model.RoomState {
+	m.mu.Lock()
+	if m.state.Current != nil {
+		if targetMs < 0 {
+			targetMs = 0
+		}
+		m.state.PositionMs = targetMs
+		m.state.SeekTargetMs = targetMs
+		m.state.SeekNonce++
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SetAudioMode(mode string) model.RoomState {
+	m.mu.Lock()
+	switch mode {
+	case "accompaniment":
+		m.state.AudioMode = "accompaniment"
+		m.state.VocalVolume = 0.0
+	case "guide":
+		m.state.AudioMode = "guide"
+		m.state.VocalVolume = 0.22
+	default:
+		m.state.AudioMode = "original"
+		m.state.VocalVolume = 1.0
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SetVocalVolume(vol float64) model.RoomState {
+	m.mu.Lock()
+	if vol < 0 {
+		vol = 0
+	}
+	if vol > 1 {
+		vol = 1
+	}
+	m.state.VocalVolume = vol
+	switch {
+	case vol <= 0.02:
+		m.state.AudioMode = "accompaniment"
+	case vol >= 0.95:
+		m.state.AudioMode = "original"
+	default:
+		m.state.AudioMode = "guide"
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SetMasterVolume(vol float64) model.RoomState {
+	m.mu.Lock()
+	if vol < 0 {
+		vol = 0
+	}
+	if vol > 1 {
+		vol = 1
+	}
+	m.state.MasterVolume = vol
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) UpdateProgress(posMs, durMs int64, isPlaying bool) {
+	m.mu.Lock()
+	m.state.PositionMs = posMs
+	if durMs > 0 {
+		m.state.DurationMs = durMs
+	}
+	m.state.IsPlaying = isPlaying
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_progress", map[string]any{
+		"position_ms": snap.PositionMs,
+		"duration_ms": snap.DurationMs,
+		"is_playing":  snap.IsPlaying,
+	})
+}
+
+func (m *Manager) RefreshSongMetadata(song model.Song) {
+	m.mu.Lock()
+	changed := false
+	if m.state.Current != nil && m.state.Current.Song.ID == song.ID {
+		m.state.Current.Song = song
+		changed = true
+	}
+	for i := range m.state.Queue {
+		if m.state.Queue[i].Song.ID == song.ID {
+			m.state.Queue[i].Song = song
+			changed = true
+		}
+	}
+	if changed {
+		m.state.UpdatedAt = time.Now().UnixMilli()
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		m.BroadcastEvent("room_state", snap)
+		return
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) applyDefaultAudioModeLocked(song *model.Song) {
+	if song.HasStems || song.DualTrackMV {
+		// Keep user's preferred mode across songs
+		return
+	}
+	m.state.AudioMode = "original"
+	m.state.VocalVolume = 1.0
+}
+
+func newID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

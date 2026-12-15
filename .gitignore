@@ -1,0 +1,28 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Go
+server/music-ktv-server
+server/*.exe
+server/data/
+
+# Python
+worker/__pycache__/
+worker/**/__pycache__/
+worker/.venv/
+worker/.pytest_cache/
+*.pyc
+
+# Android
+android-tv/.gradle/
+android-tv/local.properties
+android-tv/**/build/
+android-tv/*.jks
+android-tv/*.keystore
+
+# Local data
+data/
+.env
