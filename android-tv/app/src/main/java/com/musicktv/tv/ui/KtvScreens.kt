@@ -1,11 +1,17 @@
 package com.musicktv.tv.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,9 +67,12 @@ fun ConnectScreen(
     onConnect: (String) -> Unit
 ) {
     var manualInput by remember(initialUrl) {
-        mutableStateOf(initialUrl.ifBlank { "http://192.168.3.11:28080" })
+        mutableStateOf(initialUrl)
     }
 
+    var invalid by remember { mutableStateOf(false) }
+    val rescanFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { rescanFocus.requestFocus() }
     Box(modifier = Modifier.fillMaxSize()) {
         AppleAmbientBackground(coverUrl = null)
 
@@ -75,12 +84,12 @@ fun ConnectScreen(
             horizontalArrangement = Arrangement.spacedBy(48.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                ApplePillBadge(text = "Apple TV Style · 家庭 KTV")
+                RoomMark()
                 Spacer(modifier = Modifier.height(18.dp))
                 Text(
-                    text = "Music KTV",
+                    text = "连接点歌台",
                     color = AppleTvColors.TextPrimary,
-                    fontSize = 54.sp,
+                    fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-1.2).sp
                 )
@@ -93,7 +102,8 @@ fun ConnectScreen(
                 Spacer(modifier = Modifier.height(28.dp))
                 AppleTvFocusButton(
                     text = if (scanning) "正在搜索局域网 NAS..." else "重新搜索局域网 NAS",
-                    onClick = onRescan
+                    modifier = Modifier.focusRequester(rescanFocus),
+                    onClick = { if (!scanning) onRescan() }
                 )
             }
 
@@ -101,7 +111,7 @@ fun ConnectScreen(
                 modifier = Modifier.weight(1.1f),
                 cornerRadius = 28.dp
             ) {
-                Column(modifier = Modifier.padding(32.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                     Text(
                         text = "发现的 NAS 服务",
                         color = AppleTvColors.TextSecondary,
@@ -139,7 +149,9 @@ fun ConnectScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = manualInput,
-                        onValueChange = { manualInput = it },
+                        onValueChange = { manualInput = it; invalid = false },
+                        placeholder = { Text("192.168.1.10:8080", color = AppleTvColors.TextSecondary) },
+                        isError = invalid,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -151,9 +163,13 @@ fun ConnectScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     AppleTvFocusButton(
-                        text = "连接服务端",
+                        text = if (invalid) "请检查地址和端口" else "连接点歌台",
                         accent = true,
-                        onClick = { onConnect(manualInput) },
+                        onClick = {
+                            val raw = manualInput.trim()
+                            val url = if ("://" in raw) raw else "http://$raw"
+                            if (url.toHttpUrlOrNull() == null) invalid = true else onConnect(url)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -190,6 +206,16 @@ fun KtvPlayerScreen(
     val mobileUrl = "$serverUrl/m/"
     val miniQr = remember(mobileUrl, showQr) { if (showQr) generateQrBitmap(mobileUrl, 384) else null }
     val video = song.mediaType == "video"
+    var failed by remember(current.queueId) { mutableStateOf(engine.primaryPlayer.playerError != null) }
+    androidx.compose.runtime.DisposableEffect(engine, current.queueId) {
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
+                failed = error != null
+            }
+        }
+        engine.primaryPlayer.addListener(listener)
+        onDispose { engine.primaryPlayer.removeListener(listener) }
+    }
     val next = roomState.queue.firstOrNull()?.song
     val remaining = durationMs - positionMs
     val ending = next != null && remaining in 1..12000L
@@ -299,6 +325,12 @@ fun KtvPlayerScreen(
                 }
             }
         }
+        if (failed) {
+            AppleGlassCard(Modifier.align(Alignment.Center), fillColor = Color(0xF01A1525)) {
+                Text("播放失败，请检查媒体文件或按 → 切歌", Modifier.padding(22.dp),
+                    color = Color.White, fontSize = 20.sp)
+            }
+        }
         VoiceBannerOverlay(voiceBanner, isListening)
     }
 }
@@ -339,13 +371,18 @@ private fun AppleMusicSingStage(
                 Text(if (countdown) "准备开唱   ${(lead+999)/1000}" else lines.getOrNull(index - 1)?.text.orEmpty(),
                     color = if (countdown) Color(0xFFFFC55A) else Color(0x78FFFFFF), fontSize = 21.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val font = when {
-                    current.length > 42 -> 24
-                    current.length > 26 -> 30
-                    else -> 38
+                AnimatedContent(targetState = current, transitionSpec = {
+                    (fadeIn(tween(120)) + slideInVertically(tween(150)) { it / 5 }) togetherWith
+                        (fadeOut(tween(90)) + slideOutVertically(tween(120)) { -it / 5 })
+                }, label = "lyricLine") { line ->
+                    val font = when {
+                        line.length > 42 -> 24
+                        line.length > 26 -> 30
+                        else -> 38
+                    }
+                    Text(line, color = Color.White, fontSize = font.sp, lineHeight = (font+8).sp,
+                        fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Text(current, color = Color.White, fontSize = font.sp, lineHeight = (font+8).sp,
-                    fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(preview, color = Color(0xFFFF9CB4), fontSize = 25.sp, lineHeight = 32.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

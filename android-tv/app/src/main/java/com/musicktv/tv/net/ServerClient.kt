@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -35,7 +36,7 @@ import java.util.concurrent.TimeUnit
 class ServerClient(private val scope: CoroutineScope) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
@@ -58,8 +59,8 @@ class ServerClient(private val scope: CoroutineScope) {
         _voiceBanner.value = text
     }
 
-    private var baseUrl: String = ""
-    private var ws: WebSocket? = null
+    @Volatile private var baseUrl: String = ""
+    @Volatile private var ws: WebSocket? = null
     private var reconnectJob: Job? = null
 
     fun connect(url: String) {
@@ -73,6 +74,9 @@ class ServerClient(private val scope: CoroutineScope) {
         reconnectJob = null
         ws?.close(1000, "disconnect")
         ws = null
+        baseUrl = ""
+        _roomState.value = RoomState()
+        _tasks.value = emptyList()
         _connected.value = false
     }
 
@@ -84,10 +88,12 @@ class ServerClient(private val scope: CoroutineScope) {
         val req = Request.Builder().url(wsUrl).build()
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 _connected.value = true
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
                 try {
                     val env = JSONObject(text)
                     when (env.optString("type")) {
@@ -124,11 +130,13 @@ class ServerClient(private val scope: CoroutineScope) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
                 _connected.value = false
                 scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
                 _connected.value = false
                 if (code != 1000) scheduleReconnect()
             }
@@ -293,24 +301,35 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    suspend fun fetchSongs(query: String = "", limit: Int = 300): List<Song> = withContext(Dispatchers.IO) {
-        if (baseUrl.isBlank()) return@withContext emptyList()
+    // The NAS caps pages at 500. A short first page used to hide most of a large library.
+    suspend fun fetchSongs(): List<Song> = withContext(Dispatchers.IO) {
+        val server = baseUrl
+        if (server.isBlank()) return@withContext emptyList()
+        val songs = linkedMapOf<String, Song>()
+        var offset = 0
         try {
-            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val req = Request.Builder().url("$baseUrl/api/songs?limit=$limit&q=$encoded").build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val body = resp.body?.string() ?: return@withContext emptyList()
-                val arr = JSONObject(body).optJSONArray("items") ?: return@withContext emptyList()
-                val list = mutableListOf<Song>()
-                for (i in 0 until arr.length()) {
-                    arr.optJSONObject(i)?.let { list.add(JsonParsers.parseSong(it)) }
+            do {
+                ensureActive()
+                val req = Request.Builder().url("$server/api/songs?limit=500&offset=$offset").build()
+                val page = http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext songs.values.toList()
+                    JSONObject(resp.body?.string() ?: "{}")
                 }
-                list
-            }
+                val items = page.optJSONArray("items") ?: break
+                val before = songs.size
+                for (i in 0 until items.length()) {
+                    val song = items.optJSONObject(i)?.let(JsonParsers::parseSong) ?: continue
+                    songs[song.id] = song
+                }
+                offset += items.length()
+                if (songs.size == before || offset >= page.optInt("total", offset)) break
+            } while (server == baseUrl)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            emptyList()
+            _voiceBanner.value = "本地曲库加载中断，请刷新"
         }
+        songs.values.toList()
     }
 
     suspend fun addToQueue(songId: String, playNow: Boolean = false): Boolean = withContext(Dispatchers.IO) {

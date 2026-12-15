@@ -31,6 +31,7 @@ import com.musicktv.tv.ui.KaraokeHome
 import com.musicktv.tv.ui.KtvPlayerScreen
 import com.musicktv.tv.ui.TvBrowseScreen
 import com.musicktv.tv.voice.VoiceRecorder
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -148,12 +149,14 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(serverUrl, connected, libraryVersion) {
                 if (serverUrl.isNotBlank() && connected) {
                     loadingSongs = true
-                    librarySongs = client.fetchSongs()
-                    librarySingers = client.fetchSingers()
+                    val songs = async { client.fetchSongs() }
+                    val singers = async { client.fetchSingers() }
                     client.refreshTasks()
                     if (catalogPlaylists.isEmpty() || libraryVersion > 0L) {
                         catalogPlaylists = client.fetchPlaylists()
                     }
+                    librarySingers = singers.await()
+                    librarySongs = songs.await()
                     loadingSongs = false
                 }
             }
@@ -242,7 +245,8 @@ class MainActivity : ComponentActivity() {
                     positionMs = engine.currentPositionMs
                     durationMs = engine.durationMs
                     engine.syncVocalDrift()
-                    if (tick % 6 == 0) {
+                    // Buffering is not a pause command. Do not overwrite the room's playback intent.
+                    if (tick % 6 == 0 && engine.primaryPlayer.playbackState == androidx.media3.common.Player.STATE_READY) {
                         client.sendProgress(positionMs, durationMs, engine.isActuallyPlaying)
                     }
                     tick++
@@ -262,6 +266,8 @@ class MainActivity : ComponentActivity() {
                 librarySongs = emptyList()
                 librarySingers = emptyList()
                 catalogPlaylists = emptyList()
+                showControls = false
+                showQr = false
                 client.disconnect()
                 engine.clear()
                 serverUrlState.value = ""
@@ -453,12 +459,22 @@ class MainActivity : ComponentActivity() {
                         return true
                     }
                 }
+                KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (event?.repeatCount == 0 && (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) != client.roomState.value.isPlaying) {
+                        client.sendControl("toggle_play")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    if (event?.repeatCount == 0) client.sendControl("replay")
+                    return true
+                }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    client.sendControl("toggle_play")
+                    if (event?.repeatCount == 0) client.sendControl("toggle_play")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                    client.sendControl("next")
+                    if (event?.repeatCount == 0) client.sendControl("next")
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {

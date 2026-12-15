@@ -103,7 +103,7 @@ fun TvBrowseScreen(
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
 
-    var useIgeba by remember { mutableStateOf(playlists.isNotEmpty()) }
+    var useIgeba by remember { mutableStateOf(initialTab == "online" || playlists.isNotEmpty()) }
     var onlineQuery by remember { mutableStateOf("") }
     var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
     var searchingOnline by remember { mutableStateOf(false) }
@@ -135,7 +135,6 @@ fun TvBrowseScreen(
             val langOk = selectedLang == "全部" || s.language.contains(selectedLang, ignoreCase = true)
             val letterOk = selectedLetter == "全部" ||
                 s.initials.startsWith(selectedLetter, ignoreCase = true) ||
-                s.initials.contains(selectedLetter, ignoreCase = true) ||
                 s.title.startsWith(selectedLetter, ignoreCase = true) ||
                 s.artist.startsWith(selectedLetter, ignoreCase = true)
             val phrase = query.trim()
@@ -144,6 +143,7 @@ fun TvBrowseScreen(
         }
     }
 
+    val ranked = remember(playlists) { playlists.sortedByDescending { it.packageType } }
     val activeCover = roomState.current?.song?.takeIf { it.hasCover }?.let { "$serverUrl/api/covers/${it.id}" }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -254,7 +254,7 @@ fun TvBrowseScreen(
                 "singers" -> {
                     if (singers.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("暂无歌手数据", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                            Text(if (loading) "正在加载歌手…" else "本地还没有歌手，试试在线搜歌", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
                         }
                     } else {
                         LazyVerticalGrid(
@@ -299,14 +299,13 @@ fun TvBrowseScreen(
                                 contentPadding = PaddingValues(bottom = 36.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(playlists.sortedByDescending { it.packageType }, key = { "${it.number}_${it.packageType}" }) { pl ->
+                                items(ranked, key = { "${it.number}_${it.packageType}" }) { pl ->
                                     AppleChartCard(
                                         playlist = pl,
                                         onClick = {
                                             activeChart = pl
                                             loadingChart = true
                                             chartSongs = emptyList()
-
                                         }
                                     )
                                 }
@@ -332,9 +331,9 @@ fun TvBrowseScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
-                        if (loadingChart) {
+                        if (loadingChart || chartSongs.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("加载榜单歌曲中...", color = AppleTvColors.TextSecondary, fontSize = 18.sp)
+                                Text(if (loadingChart) "正在加载榜单…" else "暂无曲目，请返回重试", color = AppleTvColors.TextSecondary, fontSize = 18.sp)
                             }
                         } else {
                             LazyColumn(
@@ -358,7 +357,7 @@ fun TvBrowseScreen(
                                             ) {
                                                 Text(
                                                     text = "${idx + 1}",
-                                                    color = AppleTvColors.TextSecondary,
+                                                    color = if (idx < 3) Color(0xFFFFB678) else AppleTvColors.TextSecondary,
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier.width(30.dp)
@@ -816,7 +815,7 @@ private fun AppleSongPosterCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (song.mediaType == "video") "🎬" else "♪",
+                            text = if (song.mediaType == "video") "MV" else "♪",
                             fontSize = 44.sp,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -955,7 +954,7 @@ private fun TvQueueList(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (idx > 0) {
                             AppleTvFocusButton(
-                                text = "顶歌",
+                                text = "设为下一首",
                                 onClick = { onTop(item.queueId) },
                                 padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                             )
