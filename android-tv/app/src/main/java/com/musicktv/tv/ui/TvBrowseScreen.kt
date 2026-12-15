@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,10 +57,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.musicktv.tv.model.CatalogPlaylist
 import com.musicktv.tv.model.CatalogPlaylistSong
+import com.musicktv.tv.model.OnlineResult
 import com.musicktv.tv.model.QueueItem
 import com.musicktv.tv.model.RoomState
 import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
+import com.musicktv.tv.model.TaskItem
 import kotlinx.coroutines.launch
 
 @Composable
@@ -67,6 +71,7 @@ fun TvBrowseScreen(
     songs: List<Song>,
     singers: List<SingerItem>,
     playlists: List<CatalogPlaylist>,
+    tasks: List<TaskItem>,
     loading: Boolean,
     roomState: RoomState,
     isListening: Boolean,
@@ -75,13 +80,17 @@ fun TvBrowseScreen(
     onPickSong: (Song) -> Unit,
     onPickSongId: (String, String) -> Unit,
     onLoadPlaylistSongs: suspend (String, Int) -> List<CatalogPlaylistSong>,
+    onSearchOnline: suspend (String) -> List<OnlineResult>,
+    onDownloadOnline: (OnlineResult) -> Unit,
+    onDownloadChartSong: (CatalogPlaylistSong) -> Unit,
+    onCancelTask: (String) -> Unit,
     onTopQueue: (String) -> Unit,
     onRemoveQueue: (String) -> Unit,
     onVoiceClick: () -> Unit,
     onBackToPlayer: () -> Unit,
     onChangeServer: () -> Unit
 ) {
-    var activeTab by remember { mutableStateOf("library") } // "library", "singers", "charts", "queue"
+    var activeTab by remember { mutableStateOf("library") } // "library", "singers", "charts", "online", "queue"
     var selectedLetter by remember { mutableStateOf("全部") }
     var selectedLang by remember { mutableStateOf("全部") }
     var selectedArtistFilter by remember { mutableStateOf<String?>(null) }
@@ -89,6 +98,11 @@ fun TvBrowseScreen(
     var activeChart by remember { mutableStateOf<CatalogPlaylist?>(null) }
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
+
+    var onlineQuery by remember { mutableStateOf("") }
+    var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
+    var searchingOnline by remember { mutableStateOf(false) }
+    val activeTaskCount = remember(tasks) { tasks.count { it.status == "queued" || it.status == "running" } }
     val scope = rememberCoroutineScope()
 
     val letters = remember {
@@ -160,13 +174,19 @@ fun TvBrowseScreen(
                             activeChart = null
                             activeTab = "charts"
                         },
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = if (activeTaskCount > 0) "☁️ 下载 ($activeTaskCount)" else "☁️ 下载",
+                        accent = activeTab == "online",
+                        onClick = { activeTab = "online" },
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                     )
                     AppleTvFocusButton(
                         text = "已点 (${roomState.queue.size})",
                         accent = activeTab == "queue",
                         onClick = { activeTab = "queue" },
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                     )
                     AppleTvFocusButton(
                         text = if (isListening) "⏹ 结束" else "🎙️ 语音",
@@ -390,10 +410,137 @@ fun TvBrowseScreen(
                                                     padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                                                 )
                                             } else {
-                                                ApplePillBadge(text = "手机端可在线下载", color = Color(0x22FFFFFF), textColor = AppleTvColors.TextSecondary)
+                                                AppleTvFocusButton(
+                                                    text = "☁️ 下载并点唱",
+                                                    onClick = { onDownloadChartSong(cs) },
+                                                    padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                                )
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "online" -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Online Search Input Bar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = onlineQuery,
+                                onValueChange = { onlineQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("输入想唱的歌名搜 B站 KTV（无广告拉流入库）", color = AppleTvColors.TextSecondary) },
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color.White,
+                                    unfocusedBorderColor = AppleTvColors.GlassBorder
+                                )
+                            )
+                            AppleTvFocusButton(
+                                text = if (searchingOnline) "搜索中..." else "搜索 B站",
+                                accent = true,
+                                onClick = {
+                                    if (onlineQuery.isNotBlank()) {
+                                        searchingOnline = true
+                                        scope.launch {
+                                            onlineResults = onSearchOnline(onlineQuery)
+                                            searchingOnline = false
+                                        }
+                                    }
+                                },
+                                padding = PaddingValues(horizontal = 22.dp, vertical = 14.dp)
+                            )
+                        }
+
+                        // Active Download & AI Separation Tasks Panel
+                        val visibleTasks = tasks.filter { it.status != "cancelled" }.take(3)
+                        if (visibleTasks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            AppleGlassCard(cornerRadius = 18.dp, fillColor = Color(0xAA181822)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    visibleTasks.forEach { t ->
+                                        val running = t.status == "queued" || t.status == "running"
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${t.title.ifBlank { t.type }}  ·  ${t.message} ${if (running) "(${t.progress}%)" else ""}",
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(5.dp))
+                                                val frac = (t.progress.coerceIn(0, 100) / 100f)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.92f)
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(99.dp))
+                                                        .background(Color(0x33FFFFFF))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(if (t.status == "completed") 1f else frac)
+                                                            .height(4.dp)
+                                                            .background(if (t.status == "completed") AppleTvColors.AppleGreen else AppleTvColors.AppleRed)
+                                                    )
+                                                }
+                                            }
+                                            if (running) {
+                                                AppleTvFocusButton(
+                                                    text = "取消",
+                                                    onClick = { onCancelTask(t.id) },
+                                                    padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (onlineResults.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (searchingOnline) "正在搜索 B站 KTV 曲库..." else "输入歌名搜索，或在「榜单」页直接点击「☁️ 下载并点唱」",
+                                    color = AppleTvColors.TextSecondary,
+                                    fontSize = 19.sp
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(4),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                contentPadding = PaddingValues(bottom = 32.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(onlineResults, key = { it.id }) { item ->
+                                    AppleOnlineVideoCard(
+                                        item = item,
+                                        onClick = { onDownloadOnline(item) }
+                                    )
                                 }
                             }
                         }
@@ -411,6 +558,73 @@ fun TvBrowseScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AppleOnlineVideoCard(
+    item: OnlineResult,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "onlineCardScale"
+    )
+    Column(
+        modifier = Modifier
+            .scale(scale)
+            .focusable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f),
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0x551C1C24),
+            border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else AppleTvColors.GlassBorder),
+            shadowElevation = if (focused) 20.dp else 6.dp
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (item.thumbnail.isNotBlank()) {
+                    AsyncImage(
+                        model = item.thumbnail,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xCCFA2D48))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text("下载并点唱", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = item.title,
+            color = if (focused) Color.White else AppleTvColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = item.uploader,
+            color = AppleTvColors.TextSecondary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

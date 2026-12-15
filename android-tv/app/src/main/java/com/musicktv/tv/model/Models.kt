@@ -43,6 +43,26 @@ data class CatalogPlaylistSong(
     val hasStems: Boolean
 )
 
+data class OnlineResult(
+    val id: String,
+    val title: String,
+    val uploader: String,
+    val duration: Long,
+    val thumbnail: String,
+    val url: String,
+    val source: String
+)
+
+data class TaskItem(
+    val id: String,
+    val type: String,
+    val status: String,
+    val progress: Int,
+    val message: String,
+    val songId: String,
+    val title: String
+)
+
 data class QueueItem(
     val queueId: String,
     val song: Song,
@@ -115,6 +135,26 @@ object JsonParsers {
         language = obj.optString("language", ""),
         localSongId = obj.optString("local_song_id", ""),
         hasStems = obj.optBoolean("has_stems", false)
+    )
+
+    fun parseOnlineResult(obj: JSONObject): OnlineResult = OnlineResult(
+        id = obj.optString("id", ""),
+        title = obj.optString("title", "未知标题"),
+        uploader = obj.optString("uploader", ""),
+        duration = obj.optLong("duration", 0L),
+        thumbnail = obj.optString("thumbnail", ""),
+        url = obj.optString("url", ""),
+        source = obj.optString("source", "bilibili")
+    )
+
+    fun parseTask(obj: JSONObject): TaskItem = TaskItem(
+        id = obj.optString("id", ""),
+        type = obj.optString("type", "download"),
+        status = obj.optString("status", ""),
+        progress = obj.optInt("progress", 0),
+        message = obj.optString("message", ""),
+        songId = obj.optString("song_id", ""),
+        title = obj.optString("title", "")
     )
 
     fun parseQueueItem(obj: JSONObject): QueueItem = QueueItem(

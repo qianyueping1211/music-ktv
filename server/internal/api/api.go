@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -25,25 +26,28 @@ import (
 )
 
 type Server struct {
-	store    *db.Store
-	catalog  *catalog.Service
-	scanner  *scanner.Scanner
-	lyrics   *lyrics.Service
-	room     *room.Manager
-	worker   *workerclient.Client
-	cacheDir string
-	upgrader websocket.Upgrader
+	store      *db.Store
+	catalog    *catalog.Service
+	scanner    *scanner.Scanner
+	lyrics     *lyrics.Service
+	room       *room.Manager
+	worker     *workerclient.Client
+	cacheDir   string
+	upgrader   websocket.Upgrader
+	autoQMu    sync.Mutex
+	autoQueue  map[string]bool
 }
 
 func New(store *db.Store, cat *catalog.Service, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
 	return &Server{
-		store:    store,
-		catalog:  cat,
-		scanner:  sc,
-		lyrics:   ly,
-		room:     rm,
-		worker:   wk,
-		cacheDir: cacheDir,
+		store:     store,
+		catalog:   cat,
+		scanner:   sc,
+		lyrics:    ly,
+		room:      rm,
+		worker:    wk,
+		cacheDir:  cacheDir,
+		autoQueue: make(map[string]bool),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -318,6 +322,7 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		Artist       string `json:"artist"`
 		Source       string `json:"source"`
 		AutoSeparate *bool  `json:"auto_separate"`
+		AutoQueue    bool   `json:"auto_queue"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.URL == "" {
 		writeErr(w, http.StatusBadRequest, "url is required")
@@ -329,6 +334,11 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		autoSep = *body.AutoSeparate
 	}
 	jobID := newJobID()
+	if body.AutoQueue {
+		s.autoQMu.Lock()
+		s.autoQueue[jobID] = true
+		s.autoQMu.Unlock()
+	}
 	task := model.Task{
 		ID:       jobID,
 		Type:     "download",
@@ -494,8 +504,19 @@ func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if body.Type == "download" {
+			s.autoQMu.Lock()
+			shouldQueue := s.autoQueue[body.JobID]
+			delete(s.autoQueue, body.JobID)
+			s.autoQMu.Unlock()
+
+			songID := body.SongID
 			go func() {
 				_, _ = s.scanner.ScanAll()
+				if shouldQueue && songID != "" {
+					if song, err := s.store.GetSong(songID); err == nil && song != nil {
+						s.room.AddSong(*song, "电视云端下载", false)
+					}
+				}
 				s.room.BroadcastEvent("library_updated", map[string]any{"ts": time.Now().UnixMilli()})
 			}()
 		}

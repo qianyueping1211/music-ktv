@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
             val connected by client.connected.collectAsState()
             val roomState by client.roomState.collectAsState()
             val voiceBanner by client.voiceBanner.collectAsState()
+            val tasks by client.tasks.collectAsState()
+            val libraryVersion by client.libraryVersion.collectAsState()
             val isListening by isListeningState
             var showControls by showControlsState
             var showQr by showQrState
@@ -130,11 +132,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(serverUrl, browsingSongs) {
-                if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty())) {
+            LaunchedEffect(serverUrl, browsingSongs, libraryVersion) {
+                if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty() || libraryVersion > 0L)) {
                     loadingSongs = true
                     librarySongs = client.fetchSongs()
                     librarySingers = client.fetchSingers()
+                    client.refreshTasks()
                     if (catalogPlaylists.isEmpty()) {
                         catalogPlaylists = client.fetchPlaylists()
                     }
@@ -260,6 +263,7 @@ class MainActivity : ComponentActivity() {
                         songs = librarySongs,
                         singers = librarySingers,
                         playlists = catalogPlaylists,
+                        tasks = tasks,
                         loading = loadingSongs,
                         roomState = roomState,
                         isListening = isListening,
@@ -270,6 +274,7 @@ class MainActivity : ComponentActivity() {
                                 librarySongs = client.fetchSongs()
                                 librarySingers = client.fetchSingers()
                                 catalogPlaylists = client.fetchPlaylists()
+                                client.refreshTasks()
                                 loadingSongs = false
                             }
                         },
@@ -298,6 +303,35 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
+                        onSearchOnline = { q -> client.searchOnline(q, "bilibili") },
+                        onDownloadOnline = { item ->
+                            lifecycleScope.launch {
+                                val ok = client.startOnlineDownload(item.url, item.title, item.uploader, item.source, autoQueue = true)
+                                client.showVoiceBanner(if (ok) "已开始下载「${item.title}」，完成后自动点唱" else "下载提交失败")
+                                client.refreshTasks()
+                            }
+                        },
+                        onDownloadChartSong = { cs ->
+                            lifecycleScope.launch {
+                                val q = listOf(cs.artist, cs.title).filter { it.isNotBlank() }.joinToString(" ")
+                                client.showVoiceBanner("正在为「${cs.title}」匹配 B站 KTV 源...")
+                                val found = client.searchOnline(q, "bilibili")
+                                val best = found.firstOrNull()
+                                if (best == null) {
+                                    client.showVoiceBanner("未找到「${cs.title}」的在线源")
+                                } else {
+                                    val ok = client.startOnlineDownload(best.url, cs.title, cs.artist, "bilibili", autoQueue = true)
+                                    client.showVoiceBanner(if (ok) "正在下载「${cs.title}」，完成后自动入库并点唱" else "下载提交失败")
+                                    client.refreshTasks()
+                                }
+                            }
+                        },
+                        onCancelTask = { tid ->
+                            lifecycleScope.launch {
+                                client.cancelTask(tid)
+                                client.refreshTasks()
+                            }
+                        },
                         onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
                         onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
                         onVoiceClick = { triggerVoiceCapture() },

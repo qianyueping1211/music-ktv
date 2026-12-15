@@ -5,9 +5,11 @@ import com.musicktv.tv.model.CatalogPlaylistSong
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.JsonParsers
 import com.musicktv.tv.model.LrcLine
+import com.musicktv.tv.model.OnlineResult
 import com.musicktv.tv.model.RoomState
 import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
+import com.musicktv.tv.model.TaskItem
 import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,12 @@ class ServerClient(private val scope: CoroutineScope) {
 
     private val _voiceBanner = MutableStateFlow<String?>(null)
     val voiceBanner: StateFlow<String?> = _voiceBanner
+
+    private val _tasks = MutableStateFlow<List<TaskItem>>(emptyList())
+    val tasks: StateFlow<List<TaskItem>> = _tasks
+
+    private val _libraryVersion = MutableStateFlow(0L)
+    val libraryVersion: StateFlow<Long> = _libraryVersion
 
     fun showVoiceBanner(text: String?) {
         _voiceBanner.value = text
@@ -94,6 +102,21 @@ class ServerClient(private val scope: CoroutineScope) {
                                 msg.isNotBlank() -> msg
                                 else -> null
                             }
+                        }
+                        "task_update" -> env.optJSONObject("data")?.let { d ->
+                            val updated = JsonParsers.parseTask(d)
+                            if (updated.id.isNotBlank()) {
+                                val cur = _tasks.value.filterNot { it.id == updated.id }
+                                _tasks.value = (listOf(updated) + cur).take(15)
+                                if (updated.status == "completed") {
+                                    _voiceBanner.value = "下载入库完成：${updated.title}"
+                                } else if (updated.status == "failed") {
+                                    _voiceBanner.value = "任务失败：${updated.title}"
+                                }
+                            }
+                        }
+                        "library_updated" -> {
+                            _libraryVersion.value = System.currentTimeMillis()
                         }
                     }
                 } catch (_: Exception) {
@@ -163,6 +186,66 @@ class ServerClient(private val scope: CoroutineScope) {
             }
         } catch (e: Exception) {
             "语音请求失败：${e.message}"
+        }
+    }
+
+    suspend fun searchOnline(query: String, source: String = "bilibili"): List<OnlineResult> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank() || query.isBlank()) return@withContext emptyList()
+        try {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val req = Request.Builder().url("$baseUrl/api/online/search?source=$source&q=$encoded").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseOnlineResult) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun startOnlineDownload(
+        url: String,
+        title: String,
+        artist: String = "",
+        source: String = "bilibili",
+        autoQueue: Boolean = true
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank() || url.isBlank()) return@withContext false
+        try {
+            val payload = JSONObject().apply {
+                put("url", url)
+                put("title", title)
+                put("artist", artist)
+                put("source", source)
+                put("auto_queue", autoQueue)
+            }
+            val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/online/download").post(body).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun refreshTasks() = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext
+        runCatching {
+            val req = Request.Builder().url("$baseUrl/api/tasks").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@use
+                _tasks.value = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseTask) }.take(15)
+            }
+        }
+    }
+
+    suspend fun cancelTask(taskId: String) = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank() || taskId.isBlank()) return@withContext
+        runCatching {
+            val empty = "".toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/tasks/$taskId/cancel").post(empty).build()
+            http.newCall(req).execute().close()
         }
     }
 
