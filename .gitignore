@@ -25,4 +25,7 @@ android-tv/*.keystore
 
 # Local data
 data/
+dist/
+catalog-export/
+*.db
 .env

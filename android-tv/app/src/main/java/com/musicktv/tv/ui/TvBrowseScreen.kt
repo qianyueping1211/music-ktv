@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,48 +48,64 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.musicktv.tv.model.CatalogPlaylist
+import com.musicktv.tv.model.CatalogPlaylistSong
 import com.musicktv.tv.model.QueueItem
 import com.musicktv.tv.model.RoomState
+import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
+import kotlinx.coroutines.launch
 
 @Composable
 fun TvBrowseScreen(
     serverUrl: String,
     songs: List<Song>,
+    singers: List<SingerItem>,
+    playlists: List<CatalogPlaylist>,
     loading: Boolean,
     roomState: RoomState,
     isListening: Boolean,
     voiceBanner: String?,
     onRefresh: () -> Unit,
     onPickSong: (Song) -> Unit,
+    onPickSongId: (String, String) -> Unit,
+    onLoadPlaylistSongs: suspend (String, Int) -> List<CatalogPlaylistSong>,
     onTopQueue: (String) -> Unit,
     onRemoveQueue: (String) -> Unit,
     onVoiceClick: () -> Unit,
     onBackToPlayer: () -> Unit,
     onChangeServer: () -> Unit
 ) {
-    var activeTab by remember { mutableStateOf("library") } // "library" or "queue"
+    var activeTab by remember { mutableStateOf("library") } // "library", "singers", "charts", "queue"
     var selectedLetter by remember { mutableStateOf("全部") }
+    var selectedLang by remember { mutableStateOf("全部") }
+    var selectedArtistFilter by remember { mutableStateOf<String?>(null) }
+
+    var activeChart by remember { mutableStateOf<CatalogPlaylist?>(null) }
+    var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
+    var loadingChart by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val letters = remember {
         listOf("全部", "A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "Q", "R", "S", "T", "W", "X", "Y", "Z")
     }
+    val langs = remember { listOf("全部", "国语", "粤语", "英语") }
 
-    val filteredSongs = remember(songs, selectedLetter) {
-        if (selectedLetter == "全部") {
-            songs
-        } else {
-            val l = selectedLetter.lowercase()
-            songs.filter { s ->
-                s.initials.startsWith(l, ignoreCase = true) ||
-                    s.initials.contains(l, ignoreCase = true) ||
-                    s.title.startsWith(selectedLetter, ignoreCase = true) ||
-                    s.artist.startsWith(selectedLetter, ignoreCase = true)
-            }
+    val filteredSongs = remember(songs, selectedLetter, selectedLang, selectedArtistFilter) {
+        songs.filter { s ->
+            val artistOk = selectedArtistFilter == null || s.artist.equals(selectedArtistFilter, ignoreCase = true)
+            val langOk = selectedLang == "全部" || s.language.contains(selectedLang, ignoreCase = true)
+            val letterOk = selectedLetter == "全部" ||
+                s.initials.startsWith(selectedLetter, ignoreCase = true) ||
+                s.initials.contains(selectedLetter, ignoreCase = true) ||
+                s.title.startsWith(selectedLetter, ignoreCase = true) ||
+                s.artist.startsWith(selectedLetter, ignoreCase = true)
+            artistOk && langOk && letterOk
         }
     }
 
@@ -100,7 +118,7 @@ fun TvBrowseScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 44.dp, vertical = 28.dp)
+                .padding(horizontal = 42.dp, vertical = 26.dp)
         ) {
             // Top Apple TV Navigation Bar
             Row(
@@ -109,117 +127,427 @@ fun TvBrowseScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Music KTV",
                         color = AppleTvColors.TextPrimary,
-                        fontSize = 30.sp,
+                        fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.8).sp
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     AppleTvFocusButton(
-                        text = "全部曲库 (${songs.size})",
+                        text = if (selectedArtistFilter != null) "曲库·$selectedArtistFilter" else "曲库 (${songs.size})",
                         accent = activeTab == "library",
-                        onClick = { activeTab = "library" },
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                        onClick = {
+                            selectedArtistFilter = null
+                            activeTab = "library"
+                        },
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                     )
                     AppleTvFocusButton(
-                        text = "已点歌单 (${roomState.queue.size})",
+                        text = "歌手墙 (${singers.size})",
+                        accent = activeTab == "singers",
+                        onClick = { activeTab = "singers" },
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = "榜单 (${playlists.size})",
+                        accent = activeTab == "charts",
+                        onClick = {
+                            activeChart = null
+                            activeTab = "charts"
+                        },
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = "已点 (${roomState.queue.size})",
                         accent = activeTab == "queue",
                         onClick = { activeTab = "queue" },
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                     )
                     AppleTvFocusButton(
-                        text = if (isListening) "⏹ 结束" else "🎙️ 语音点歌",
+                        text = if (isListening) "⏹ 结束" else "🎙️ 语音",
                         accent = isListening,
                         onClick = onVoiceClick,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                        padding = PaddingValues(horizontal = 15.dp, vertical = 9.dp)
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (roomState.current != null) {
                         AppleTvFocusButton(
                             text = "返回演唱",
                             accent = true,
                             onClick = onBackToPlayer,
-                            padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                            padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                         )
                     }
                     AppleTvFocusButton(
                         text = "刷新",
                         onClick = onRefresh,
-                        padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                     )
                     AppleTvFocusButton(
                         text = "换 NAS",
                         onClick = onChangeServer,
-                        padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            if (activeTab == "library") {
-                // Pinyin Initials Quick Filter Bar (built for TV remote D-pad)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
-                ) {
-                    items(letters) { letter ->
-                        AppleTvFocusButton(
-                            text = letter,
-                            accent = selectedLetter == letter,
-                            onClick = { selectedLetter = letter },
-                            padding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                if (loading && songs.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在加载 NAS 曲库...", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
-                    }
-                } else if (filteredSongs.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (selectedLetter == "全部") "曲库暂无歌曲，请先在 /admin 扫描曲库" else "没有匹配「$selectedLetter」的歌曲",
-                            color = AppleTvColors.TextSecondary,
-                            fontSize = 20.sp
-                        )
-                    }
-                } else {
-                    // Apple TV Poster Grid Wall
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        contentPadding = PaddingValues(bottom = 36.dp),
-                        modifier = Modifier.fillMaxSize()
+            when (activeTab) {
+                "library" -> {
+                    // Language + Pinyin Initials Quick Filter Bar
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(filteredSongs, key = { it.id }) { song ->
-                            AppleSongPosterCard(
-                                song = song,
-                                coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null,
-                                onClick = { onPickSong(song) }
+                        langs.forEach { lg ->
+                            AppleTvFocusButton(
+                                text = lg,
+                                accent = selectedLang == lg,
+                                onClick = { selectedLang = lg },
+                                padding = PaddingValues(horizontal = 13.dp, vertical = 6.dp)
                             )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(letters) { letter ->
+                                AppleTvFocusButton(
+                                    text = letter,
+                                    accent = selectedLetter == letter,
+                                    onClick = { selectedLetter = letter },
+                                    padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    if (loading && songs.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("正在加载 NAS 曲库...", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                        }
+                    } else if (filteredSongs.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("没有匹配的歌曲，试试切换语种或首字母", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(5),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            contentPadding = PaddingValues(bottom = 36.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredSongs, key = { it.id }) { song ->
+                                AppleSongPosterCard(
+                                    song = song,
+                                    coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null,
+                                    onClick = { onPickSong(song) }
+                                )
+                            }
                         }
                     }
                 }
+
+                "singers" -> {
+                    if (singers.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("暂无歌手数据", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(6),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(singers, key = { it.name }) { singer ->
+                                AppleSingerAvatarCard(
+                                    singer = singer,
+                                    onClick = {
+                                        selectedArtistFilter = singer.name
+                                        selectedLetter = "全部"
+                                        selectedLang = "全部"
+                                        activeTab = "library"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                "charts" -> {
+                    val curChart = activeChart
+                    if (curChart == null) {
+                        if (playlists.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "尚未挂载离线榜单库：将 igeba_catalog.db 放入 NAS data/catalog/ 并重启服务即可解锁 70 个 KTV 榜单",
+                                    color = AppleTvColors.TextSecondary,
+                                    fontSize = 18.sp
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(4),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                contentPadding = PaddingValues(bottom = 36.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(playlists, key = { "${it.number}_${it.packageType}" }) { pl ->
+                                    AppleChartCard(
+                                        playlist = pl,
+                                        onClick = {
+                                            activeChart = pl
+                                            loadingChart = true
+                                            chartSongs = emptyList()
+                                            scope.launch {
+                                                chartSongs = onLoadPlaylistSongs(pl.number, pl.packageType)
+                                                loadingChart = false
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${curChart.name}（${curChart.songCount} 首 · 绿色为本地可直接点唱）",
+                                color = AppleTvColors.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            AppleTvFocusButton(
+                                text = "← 返回榜单列表",
+                                onClick = { activeChart = null },
+                                padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        if (loadingChart) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("加载榜单歌曲中...", color = AppleTvColors.TextSecondary, fontSize = 18.sp)
+                            }
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 32.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(chartSongs, key = { _, s -> s.number }) { idx, cs ->
+                                    AppleGlassCard(cornerRadius = 16.dp) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}",
+                                                    color = AppleTvColors.TextSecondary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.width(30.dp)
+                                                )
+                                                Column {
+                                                    Text(cs.title, color = AppleTvColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        listOf(cs.artist, cs.language).filter { it.isNotBlank() }.joinToString(" · "),
+                                                        color = AppleTvColors.TextSecondary,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
+                                            }
+                                            if (cs.localSongId.isNotBlank()) {
+                                                AppleTvFocusButton(
+                                                    text = "本地点唱",
+                                                    accent = true,
+                                                    onClick = { onPickSongId(cs.localSongId, cs.title) },
+                                                    padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                                )
+                                            } else {
+                                                ApplePillBadge(text = "手机端可在线下载", color = Color(0x22FFFFFF), textColor = AppleTvColors.TextSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "queue" -> {
+                    TvQueueList(
+                        serverUrl = serverUrl,
+                        current = roomState.current,
+                        queue = roomState.queue,
+                        onTop = onTopQueue,
+                        onRemove = onRemoveQueue
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleSingerAvatarCard(
+    singer: SingerItem,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.09f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "singerScale"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .scale(scale)
+            .focusable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+    ) {
+        Surface(
+            modifier = Modifier.size(116.dp),
+            shape = CircleShape,
+            color = Color(0x551C1C24),
+            border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) Color.White else AppleTvColors.GlassBorder),
+            shadowElevation = if (focused) 22.dp else 6.dp
+        ) {
+            if (singer.avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = singer.avatarUrl,
+                    contentDescription = singer.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             } else {
-                // Queue Management View
-                TvQueueList(
-                    serverUrl = serverUrl,
-                    current = roomState.current,
-                    queue = roomState.queue,
-                    onTop = onTopQueue,
-                    onRemove = onRemoveQueue
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0x99FA2D48), Color(0x990A84FF)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = singer.name.take(1),
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = singer.name,
+            color = if (focused) Color.White else AppleTvColors.TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "${singer.songCount} 首",
+            color = AppleTvColors.TextSecondary,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun AppleChartCard(
+    playlist: CatalogPlaylist,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chartScale"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(132.dp)
+            .scale(scale)
+            .focusable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
+        color = if (focused) Color(0xCC282836) else AppleTvColors.GlassFill,
+        border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else AppleTvColors.GlassBorder),
+        shadowElevation = if (focused) 20.dp else 6.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (playlist.picture.isNotBlank()) {
+                AsyncImage(
+                    model = playlist.picture,
+                    contentDescription = playlist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(listOf(Color(0x99FA2D48), Color(0x995E5CE6)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🏆", fontSize = 32.sp)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${playlist.songCount} 首精选",
+                    color = AppleTvColors.TextSecondary,
+                    fontSize = 13.sp
                 )
             }
         }
@@ -287,7 +615,6 @@ private fun AppleSongPosterCard(
                     }
                 }
 
-                // Subtle top-right badges
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -311,7 +638,7 @@ private fun AppleSongPosterCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = if (song.mediaType == "video") "MV" else "MP3",
+                            text = song.language.ifBlank { if (song.mediaType == "video") "MV" else "MP3" },
                             color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
@@ -350,7 +677,7 @@ private fun TvQueueList(
 ) {
     if (current == null && queue.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("当前队列为空，去「全部曲库」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+            Text("当前队列为空，去「曲库」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
         }
         return
     }

@@ -7,6 +7,7 @@ type Song struct {
 	Album       string `json:"album"`
 	Pinyin      string `json:"pinyin"`
 	Initials    string `json:"initials"`
+	Language    string `json:"language,omitempty"`
 	MediaType   string `json:"media_type"` // "audio" or "video"
 	FilePath    string `json:"-"`
 	FileExt     string `json:"file_ext"`

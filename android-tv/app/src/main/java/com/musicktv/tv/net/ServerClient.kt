@@ -1,9 +1,12 @@
 package com.musicktv.tv.net
 
+import com.musicktv.tv.model.CatalogPlaylist
+import com.musicktv.tv.model.CatalogPlaylistSong
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.JsonParsers
 import com.musicktv.tv.model.LrcLine
 import com.musicktv.tv.model.RoomState
+import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
 import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
@@ -163,7 +166,51 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    suspend fun fetchSongs(query: String = "", limit: Int = 150): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun fetchSingers(): List<SingerItem> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList()
+        try {
+            val req = Request.Builder().url("$baseUrl/api/catalog/singers").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseSinger) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchPlaylists(): List<CatalogPlaylist> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList()
+        try {
+            val req = Request.Builder().url("$baseUrl/api/catalog/playlists").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parsePlaylist) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchPlaylistSongs(number: String, packageType: Int): List<CatalogPlaylistSong> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList()
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/catalog/playlists/$number?package_type=$packageType")
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parsePlaylistSong) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchSongs(query: String = "", limit: Int = 300): List<Song> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) return@withContext emptyList()
         try {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")

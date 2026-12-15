@@ -9,6 +9,7 @@ data class Song(
     val artist: String,
     val album: String,
     val initials: String = "",
+    val language: String = "",
     val mediaType: String, // "audio" or "video"
     val durationMs: Long,
     val hasCover: Boolean,
@@ -16,6 +17,30 @@ data class Song(
     val hasStems: Boolean,
     val dualTrackMv: Boolean,
     val source: String
+)
+
+data class SingerItem(
+    val name: String,
+    val avatarUrl: String,
+    val songCount: Int
+)
+
+data class CatalogPlaylist(
+    val number: String,
+    val packageType: Int,
+    val name: String,
+    val picture: String,
+    val description: String,
+    val songCount: Int
+)
+
+data class CatalogPlaylistSong(
+    val number: String,
+    val title: String,
+    val artist: String,
+    val language: String,
+    val localSongId: String,
+    val hasStems: Boolean
 )
 
 data class QueueItem(
@@ -58,6 +83,7 @@ object JsonParsers {
         artist = obj.optString("artist", ""),
         album = obj.optString("album", ""),
         initials = obj.optString("initials", ""),
+        language = obj.optString("language", ""),
         mediaType = obj.optString("media_type", "audio"),
         durationMs = obj.optLong("duration_ms", 0L),
         hasCover = obj.optBoolean("has_cover", false),
@@ -65,6 +91,30 @@ object JsonParsers {
         hasStems = obj.optBoolean("has_stems", false),
         dualTrackMv = obj.optBoolean("dual_track_mv", false),
         source = obj.optString("source", "local")
+    )
+
+    fun parseSinger(obj: JSONObject): SingerItem = SingerItem(
+        name = obj.optString("name", ""),
+        avatarUrl = obj.optString("avatar_url", ""),
+        songCount = obj.optInt("song_count", 0)
+    )
+
+    fun parsePlaylist(obj: JSONObject): CatalogPlaylist = CatalogPlaylist(
+        number = obj.optString("number", ""),
+        packageType = obj.optInt("package_type", 0),
+        name = obj.optString("name", ""),
+        picture = obj.optString("picture", ""),
+        description = obj.optString("description", ""),
+        songCount = obj.optInt("song_count", 0)
+    )
+
+    fun parsePlaylistSong(obj: JSONObject): CatalogPlaylistSong = CatalogPlaylistSong(
+        number = obj.optString("number", ""),
+        title = obj.optString("title", ""),
+        artist = obj.optString("artist", ""),
+        language = obj.optString("language", ""),
+        localSongId = obj.optString("local_song_id", ""),
+        hasStems = obj.optBoolean("has_stems", false)
     )
 
     fun parseQueueItem(obj: JSONObject): QueueItem = QueueItem(

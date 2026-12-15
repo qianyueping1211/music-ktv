@@ -11,7 +11,7 @@ func TestExecuteVoiceControlIntents(t *testing.T) {
 	rm := room.NewManager()
 	rm.AddSong(model.Song{ID: "s1", Title: "晴天", Artist: "周杰伦"}, "test", false)
 	rm.AddSong(model.Song{ID: "s2", Title: "稻香", Artist: "周杰伦"}, "test", false)
-	srv := New(nil, nil, nil, rm, nil, t.TempDir())
+	srv := New(nil, nil, nil, nil, rm, nil, t.TempDir())
 
 	cases := []struct {
 		action string

@@ -9,7 +9,7 @@ import (
 )
 
 func TestHandlerRoutesDoNotPanic(t *testing.T) {
-	srv := New(nil, nil, nil, room.NewManager(), nil, t.TempDir())
+	srv := New(nil, nil, nil, nil, room.NewManager(), nil, t.TempDir())
 	h := srv.Handler()
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

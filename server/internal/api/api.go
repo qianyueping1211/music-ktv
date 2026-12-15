@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/musicktv/music-ktv/server/internal/catalog"
 	"github.com/musicktv/music-ktv/server/internal/db"
 	"github.com/musicktv/music-ktv/server/internal/lyrics"
 	"github.com/musicktv/music-ktv/server/internal/model"
@@ -25,6 +26,7 @@ import (
 
 type Server struct {
 	store    *db.Store
+	catalog  *catalog.Service
 	scanner  *scanner.Scanner
 	lyrics   *lyrics.Service
 	room     *room.Manager
@@ -33,9 +35,10 @@ type Server struct {
 	upgrader websocket.Upgrader
 }
 
-func New(store *db.Store, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
+func New(store *db.Store, cat *catalog.Service, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
 	return &Server{
 		store:    store,
+		catalog:  cat,
 		scanner:  sc,
 		lyrics:   ly,
 		room:     rm,
@@ -79,6 +82,12 @@ func (s *Server) Handler() http.Handler {
 
 	// Voice KTV (SenseVoice /asr_ktv integration)
 	mux.HandleFunc("POST /api/voice/ktv", s.handleVoiceKTV)
+
+	// Local Catalog Enrichment (Singers Portrait Wall & 70 KTV Charts)
+	mux.HandleFunc("GET /api/catalog/status", s.handleCatalogStatus)
+	mux.HandleFunc("GET /api/catalog/singers", s.handleCatalogSingers)
+	mux.HandleFunc("GET /api/catalog/playlists", s.handleCatalogPlaylists)
+	mux.HandleFunc("GET /api/catalog/playlists/{id}", s.handleCatalogPlaylistSongs)
 
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
@@ -558,6 +567,49 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) handleCatalogStatus(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeJSON(w, http.StatusOK, catalog.Status{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.catalog.Status())
+}
+
+func (s *Server) handleCatalogSingers(w http.ResponseWriter, r *http.Request) {
+	songs, _, err := s.store.ListSongs("", "", 500, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var items []catalog.SingerItem
+	if s.catalog != nil {
+		items = s.catalog.BuildLocalSingers(songs)
+	} else {
+		items = (&catalog.Service{}).BuildLocalSingers(songs)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleCatalogPlaylists(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []catalog.Playlist{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.catalog.ListPlaylists()})
+}
+
+func (s *Server) handleCatalogPlaylistSongs(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []catalog.PlaylistSong{}})
+		return
+	}
+	num := r.PathValue("id")
+	pkgType, _ := strconv.Atoi(r.URL.Query().Get("package_type"))
+	localSongs, _, _ := s.store.ListSongs("", "", 500, 0)
+	items := s.catalog.GetPlaylistSongs(num, pkgType, localSongs)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

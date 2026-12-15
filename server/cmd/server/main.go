@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/musicktv/music-ktv/server/internal/api"
+	"github.com/musicktv/music-ktv/server/internal/catalog"
 	"github.com/musicktv/music-ktv/server/internal/db"
 	"github.com/musicktv/music-ktv/server/internal/discovery"
 	"github.com/musicktv/music-ktv/server/internal/lyrics"
@@ -21,12 +22,14 @@ func main() {
 	musicDir := envStr("MUSIC_DIR", "/data/music")
 	downloadsDir := envStr("DOWNLOADS_DIR", "/data/downloads")
 	cacheDir := envStr("CACHE_DIR", "/data/cache")
+	catalogDir := envStr("CATALOG_DIR", "/data/catalog")
 	dbPath := envStr("DB_PATH", "/data/db/music-ktv.db")
 	workerURL := envStr("WORKER_URL", "http://music-ktv-worker:8090")
 
 	_ = os.MkdirAll(filepath.Dir(dbPath), 0o755)
 	_ = os.MkdirAll(downloadsDir, 0o755)
 	_ = os.MkdirAll(cacheDir, 0o755)
+	_ = os.MkdirAll(catalogDir, 0o755)
 
 	store, err := db.Open(dbPath)
 	if err != nil {
@@ -34,7 +37,14 @@ func main() {
 	}
 	defer store.Close()
 
-	sc := scanner.New(store, musicDir, downloadsDir, cacheDir)
+	cat := catalog.Open(catalogDir)
+	defer cat.Close()
+	if st := cat.Status(); st.HasCatalog || st.HasPortraits {
+		log.Printf("[catalog] loaded (catalog=%v songs=%d playlists=%d portraits=%v)",
+			st.HasCatalog, st.SongCount, st.PlaylistCount, st.HasPortraits)
+	}
+
+	sc := scanner.New(store, cat, musicDir, downloadsDir, cacheDir)
 	ly := lyrics.New(cacheDir)
 	rm := room.NewManager()
 	wk := workerclient.New(workerURL)
@@ -48,7 +58,7 @@ func main() {
 	cfg, _ := store.GetSettings()
 	discovery.StartUDPResponder(port, cfg.ServerName)
 
-	srv := api.New(store, sc, ly, rm, wk, cacheDir)
+	srv := api.New(store, cat, sc, ly, rm, wk, cacheDir)
 	addr := ":" + strconv.Itoa(port)
 	api.LogStartup(addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {

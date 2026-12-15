@@ -12,6 +12,7 @@ import (
 
 	"github.com/dhowden/tag"
 	"github.com/mozillazg/go-pinyin"
+	"github.com/musicktv/music-ktv/server/internal/catalog"
 	"github.com/musicktv/music-ktv/server/internal/db"
 	"github.com/musicktv/music-ktv/server/internal/model"
 )
@@ -35,6 +36,7 @@ var videoExts = map[string]bool{
 
 type Scanner struct {
 	store        *db.Store
+	catalog      *catalog.Service
 	musicDir     string
 	downloadsDir string
 	cacheDir     string
@@ -42,9 +44,10 @@ type Scanner struct {
 	scanning     bool
 }
 
-func New(store *db.Store, musicDir, downloadsDir, cacheDir string) *Scanner {
+func New(store *db.Store, cat *catalog.Service, musicDir, downloadsDir, cacheDir string) *Scanner {
 	return &Scanner{
 		store:        store,
+		catalog:      cat,
 		musicDir:     musicDir,
 		downloadsDir: downloadsDir,
 		cacheDir:     cacheDir,
@@ -201,13 +204,20 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 		source = "youtube"
 	}
 
+	displayTitle := cleanDisplayTitle(title)
+	language := ""
+	if s.catalog != nil {
+		language = s.catalog.LookupLanguage(displayTitle, artist)
+	}
+
 	return model.Song{
 		ID:          id,
-		Title:       cleanDisplayTitle(title),
+		Title:       displayTitle,
 		Artist:      artist,
 		Album:       album,
 		Pinyin:      py,
 		Initials:    init,
+		Language:    language,
 		MediaType:   mediaType,
 		FilePath:    filePath,
 		FileExt:     ext,

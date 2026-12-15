@@ -96,6 +96,19 @@
     background: rgba(255,255,255,0.07); padding: 3px; border-radius: 12px;
     margin-bottom: 12px; border: 0.5px solid var(--border);
   }
+  .segmented.cols3 { grid-template-columns: 1fr 1fr 1fr; }
+  .singer-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  }
+  .singer-card {
+    background: var(--glass); border: 0.5px solid var(--border); border-radius: 18px;
+    padding: 14px 8px; text-align: center; cursor: pointer; backdrop-filter: blur(18px);
+  }
+  .singer-avatar {
+    width: 68px; height: 68px; border-radius: 50%; object-fit: cover; margin: 0 auto 8px;
+    display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700;
+    background: linear-gradient(135deg, rgba(250,45,72,0.45), rgba(10,132,255,0.45));
+  }
   .segmented button {
     background: transparent; color: var(--muted); border: none;
     border-radius: 9px; padding: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
@@ -201,11 +214,28 @@
 <main>
   <!-- Tab 1: Local Library -->
   <section id="view-library" class="view active">
-    <div class="search-wrap">
-      <span>🔍</span>
-      <input id="localSearch" type="search" placeholder="搜歌名、歌手、拼音首字母 (如 ZJL / QT)" />
+    <div class="segmented cols3">
+      <button id="subSongs" class="active" onclick="setLibSub('songs')">全部歌曲</button>
+      <button id="subSingers" onclick="setLibSub('singers')">歌手墙</button>
+      <button id="subCharts" onclick="setLibSub('charts')">KTV 榜单</button>
     </div>
-    <div id="localList" class="song-list"></div>
+    <div id="libSongsBox">
+      <div class="search-wrap">
+        <span>🔍</span>
+        <input id="localSearch" type="search" placeholder="搜歌名、歌手、语种、拼音首字母 (如 ZJL / QT)" />
+      </div>
+      <div id="localList" class="song-list"></div>
+    </div>
+    <div id="libSingersBox" style="display:none;">
+      <div id="singerGrid" class="singer-grid"></div>
+    </div>
+    <div id="libChartsBox" style="display:none;">
+      <div id="chartHeader" style="display:none;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;">
+        <strong id="chartTitle" style="font-size:15px;"></strong>
+        <button class="btn-ghost" onclick="backToCharts()">← 返回榜单</button>
+      </div>
+      <div id="chartList" class="song-list"></div>
+    </div>
   </section>
 
   <!-- Tab 2: Online Search -->
@@ -332,6 +362,7 @@ async function loadLocalSongs(q = '') {
           <div class="sub">
             <span>${esc(s.artist || '未知歌手')}</span>
             <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? 'MV' : 'MP3'}</span>
+            ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
             ${(s.has_stems || s.dual_track_mv) ? '<span class="badge ai">AI伴奏就绪</span>' : ''}
           </div>
         </div>
@@ -342,6 +373,99 @@ async function loadLocalSongs(q = '') {
       </div>
     `).join('');
   } catch (e) { toast(e.message); }
+}
+
+function setLibSub(sub) {
+  ['songs', 'singers', 'charts'].forEach(k => {
+    document.getElementById('sub' + k[0].toUpperCase() + k.slice(1)).classList.toggle('active', sub === k);
+    document.getElementById('lib' + k[0].toUpperCase() + k.slice(1) + 'Box').style.display = sub === k ? 'block' : 'none';
+  });
+  if (sub === 'singers') loadSingers();
+  if (sub === 'charts') loadCharts();
+}
+
+async function loadSingers() {
+  const el = document.getElementById('singerGrid');
+  el.innerHTML = '<div class="empty" style="grid-column:1/-1;">加载歌手中...</div>';
+  try {
+    const data = await api('/api/catalog/singers');
+    const items = data.items || [];
+    if (!items.length) { el.innerHTML = '<div class="empty" style="grid-column:1/-1;">暂无歌手数据</div>'; return; }
+    el.innerHTML = items.map(s => `
+      <div class="singer-card" onclick="pickSinger('${esc(s.name)}')">
+        ${s.avatar_url ? `<img class="singer-avatar" src="${esc(s.avatar_url)}" referrerpolicy="no-referrer" loading="lazy" />` : `<div class="singer-avatar">${esc(s.name.slice(0,1))}</div>`}
+        <div class="title" style="font-size:13px;">${esc(s.name)}</div>
+        <div class="sub" style="justify-content:center;">${s.song_count} 首</div>
+      </div>
+    `).join('');
+  } catch (e) { el.innerHTML = `<div class="empty" style="grid-column:1/-1;">${esc(e.message)}</div>`; }
+}
+
+function pickSinger(name) {
+  setLibSub('songs');
+  document.getElementById('localSearch').value = name;
+  loadLocalSongs(name);
+}
+
+async function loadCharts() {
+  document.getElementById('chartHeader').style.display = 'none';
+  const el = document.getElementById('chartList');
+  el.innerHTML = '<div class="empty">加载 KTV 榜单...</div>';
+  try {
+    const data = await api('/api/catalog/playlists');
+    const items = data.items || [];
+    if (!items.length) {
+      el.innerHTML = '<div class="empty">尚未挂载离线榜单库。将 igeba_catalog.db 放入 NAS 的 data/catalog/ 目录并重启服务即可解锁 70 个 KTV 榜单</div>';
+      return;
+    }
+    el.innerHTML = items.map(p => `
+      <div class="song-card" onclick="openChart('${esc(p.number)}', ${p.package_type}, '${esc(p.name)}')" style="cursor:pointer;">
+        ${p.picture ? `<img class="cover" src="${esc(p.picture)}" referrerpolicy="no-referrer" loading="lazy" />` : `<div class="cover">🏆</div>`}
+        <div class="meta">
+          <div class="title">${esc(p.name)}</div>
+          <div class="sub">${p.song_count} 首 · ${esc((p.description || '').slice(0, 26))}</div>
+        </div>
+        <span style="color:var(--muted);">›</span>
+      </div>
+    `).join('');
+  } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function backToCharts() { loadCharts(); }
+
+async function openChart(num, pkgType, name) {
+  document.getElementById('chartHeader').style.display = 'flex';
+  document.getElementById('chartTitle').textContent = name;
+  const el = document.getElementById('chartList');
+  el.innerHTML = '<div class="empty">加载榜单歌曲...</div>';
+  try {
+    const data = await api(`/api/catalog/playlists/${encodeURIComponent(num)}?package_type=${pkgType}`);
+    const items = data.items || [];
+    el.innerHTML = items.map(s => `
+      <div class="song-card">
+        <div class="cover">${s.local_song_id ? '🎵' : '☁️'}</div>
+        <div class="meta">
+          <div class="title">${esc(s.title)}</div>
+          <div class="sub">
+            <span>${esc(s.artist || '')}</span>
+            ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
+            ${s.local_song_id ? '<span class="badge ai">本地已有</span>' : ''}
+          </div>
+        </div>
+        <div class="actions">
+          ${s.local_song_id
+            ? `<button class="btn-sm" onclick="addSong('${s.local_song_id}')">点歌</button>`
+            : `<button class="btn-ghost" onclick="jumpOnlineSearch('${esc((s.artist ? s.artist + ' ' : '') + s.title)}')">在线找</button>`}
+        </div>
+      </div>
+    `).join('');
+  } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function jumpOnlineSearch(q) {
+  switchTab('online');
+  document.getElementById('onlineSearch').value = q;
+  doOnlineSearch();
 }
 
 async function addSong(id) {

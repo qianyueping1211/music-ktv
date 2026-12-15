@@ -19,8 +19,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.musicktv.tv.model.CatalogPlaylist
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.LrcLine
+import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
 import com.musicktv.tv.net.ServerClient
 import com.musicktv.tv.player.KtvPlayerEngine
@@ -106,6 +108,8 @@ class MainActivity : ComponentActivity() {
             var browsingSongs by browsingSongsState
 
             var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+            var librarySingers by remember { mutableStateOf<List<SingerItem>>(emptyList()) }
+            var catalogPlaylists by remember { mutableStateOf<List<CatalogPlaylist>>(emptyList()) }
             var loadingSongs by remember { mutableStateOf(false) }
             var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
@@ -130,6 +134,10 @@ class MainActivity : ComponentActivity() {
                 if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty())) {
                     loadingSongs = true
                     librarySongs = client.fetchSongs()
+                    librarySingers = client.fetchSingers()
+                    if (catalogPlaylists.isEmpty()) {
+                        catalogPlaylists = client.fetchPlaylists()
+                    }
                     loadingSongs = false
                 }
             }
@@ -250,6 +258,8 @@ class MainActivity : ComponentActivity() {
                     TvBrowseScreen(
                         serverUrl = serverUrl,
                         songs = librarySongs,
+                        singers = librarySingers,
+                        playlists = catalogPlaylists,
                         loading = loadingSongs,
                         roomState = roomState,
                         isListening = isListening,
@@ -258,6 +268,8 @@ class MainActivity : ComponentActivity() {
                             lifecycleScope.launch {
                                 loadingSongs = true
                                 librarySongs = client.fetchSongs()
+                                librarySingers = client.fetchSingers()
+                                catalogPlaylists = client.fetchPlaylists()
                                 loadingSongs = false
                             }
                         },
@@ -273,6 +285,19 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
+                        onPickSongId = { songId, title ->
+                            lifecycleScope.launch {
+                                val wasIdle = roomState.current == null
+                                val ok = client.addToQueue(songId)
+                                if (ok) {
+                                    client.showVoiceBanner(if (wasIdle) "开始演唱：$title" else "已加入点歌单：$title")
+                                    if (wasIdle) {
+                                        browsingSongs = false
+                                    }
+                                }
+                            }
+                        },
+                        onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
                         onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
                         onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
                         onVoiceClick = { triggerVoiceCapture() },

@@ -83,7 +83,12 @@ func (s *Store) migrate() error {
 	);
 	`
 	_, err := s.db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// Non-destructive column migration for existing DBs
+	_, _ = s.db.Exec(`ALTER TABLE songs ADD COLUMN language TEXT NOT NULL DEFAULT ''`)
+	return nil
 }
 
 func (s *Store) UpsertSong(song model.Song) error {
@@ -94,16 +99,17 @@ func (s *Store) UpsertSong(song model.Song) error {
 	song.UpdatedAt = now
 	_, err := s.db.Exec(`
 		INSERT INTO songs (
-			id, title, artist, album, pinyin, initials, media_type, file_path, file_ext,
+			id, title, artist, album, pinyin, initials, language, media_type, file_path, file_ext,
 			duration_ms, has_cover, has_lyrics, has_stems, dual_track_mv, source, source_url,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title,
 			artist=excluded.artist,
 			album=excluded.album,
 			pinyin=excluded.pinyin,
 			initials=excluded.initials,
+			language=CASE WHEN excluded.language != '' THEN excluded.language ELSE songs.language END,
 			media_type=excluded.media_type,
 			file_path=excluded.file_path,
 			file_ext=excluded.file_ext,
@@ -116,7 +122,7 @@ func (s *Store) UpsertSong(song model.Song) error {
 			source_url=CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE songs.source_url END,
 			updated_at=excluded.updated_at
 	`,
-		song.ID, song.Title, song.Artist, song.Album, song.Pinyin, song.Initials,
+		song.ID, song.Title, song.Artist, song.Album, song.Pinyin, song.Initials, song.Language,
 		song.MediaType, song.FilePath, song.FileExt, song.DurationMs,
 		boolToInt(song.HasCover), boolToInt(song.HasLyrics), boolToInt(song.HasStems),
 		boolToInt(song.DualTrackMV), song.Source, song.SourceURL,
@@ -151,7 +157,7 @@ func (s *Store) DeleteMissingSongs(existingIDs map[string]bool) error {
 
 func (s *Store) GetSong(id string) (*model.Song, error) {
 	row := s.db.QueryRow(`
-		SELECT id, title, artist, album, pinyin, initials, media_type, file_path, file_ext,
+		SELECT id, title, artist, album, pinyin, initials, language, media_type, file_path, file_ext,
 		       duration_ms, has_cover, has_lyrics, has_stems, dual_track_mv, source, source_url,
 		       created_at, updated_at
 		FROM songs WHERE id = ?
@@ -164,7 +170,7 @@ func (s *Store) GetSong(id string) (*model.Song, error) {
 }
 
 func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.Song, int, error) {
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
 	if offset < 0 {
@@ -177,8 +183,8 @@ func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.S
 	q := strings.TrimSpace(strings.ToLower(query))
 	if q != "" {
 		like := "%" + q + "%"
-		where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ?)`)
-		args = append(args, like, like, like, like, like)
+		where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ? OR LOWER(language) LIKE ?)`)
+		args = append(args, like, like, like, like, like, like)
 	}
 	if mediaType == "audio" || mediaType == "video" {
 		where = append(where, `media_type = ?`)
@@ -197,7 +203,7 @@ func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.S
 
 	listArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := s.db.Query(`
-		SELECT id, title, artist, album, pinyin, initials, media_type, file_path, file_ext,
+		SELECT id, title, artist, album, pinyin, initials, language, media_type, file_path, file_ext,
 		       duration_ms, has_cover, has_lyrics, has_stems, dual_track_mv, source, source_url,
 		       created_at, updated_at
 		FROM songs`+whereSQL+`
@@ -322,7 +328,7 @@ func scanSong(r rowScanner) (model.Song, error) {
 	var song model.Song
 	var hasCover, hasLyrics, hasStems, dualTrackMV int
 	err := r.Scan(
-		&song.ID, &song.Title, &song.Artist, &song.Album, &song.Pinyin, &song.Initials,
+		&song.ID, &song.Title, &song.Artist, &song.Album, &song.Pinyin, &song.Initials, &song.Language,
 		&song.MediaType, &song.FilePath, &song.FileExt, &song.DurationMs,
 		&hasCover, &hasLyrics, &hasStems, &dualTrackMV,
 		&song.Source, &song.SourceURL, &song.CreatedAt, &song.UpdatedAt,

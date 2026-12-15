@@ -1,0 +1,278 @@
+package catalog
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/musicktv/music-ktv/server/internal/model"
+	_ "modernc.org/sqlite"
+)
+
+type Service struct {
+	catalogDB   *sql.DB
+	portraitsDB *sql.DB
+}
+
+type Status struct {
+	HasCatalog    bool `json:"has_catalog"`
+	HasPortraits  bool `json:"has_portraits"`
+	SongCount     int  `json:"song_count"`
+	SingerCount   int  `json:"singer_count"`
+	PlaylistCount int  `json:"playlist_count"`
+}
+
+type SingerItem struct {
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url"`
+	SongCount int    `json:"song_count"`
+	Region    string `json:"region,omitempty"`
+}
+
+type Playlist struct {
+	Number      string `json:"number"`
+	PackageType int    `json:"package_type"`
+	Name        string `json:"name"`
+	Picture     string `json:"picture"`
+	Description string `json:"description"`
+	SongCount   int    `json:"song_count"`
+}
+
+type PlaylistSong struct {
+	Number      string `json:"number"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Language    string `json:"language"`
+	Duration    int    `json:"duration"`
+	Version     string `json:"version,omitempty"`
+	LocalSongID string `json:"local_song_id,omitempty"`
+	HasStems    bool   `json:"has_stems,omitempty"`
+}
+
+func Open(catalogDir string) *Service {
+	s := &Service{}
+	if catalogDir == "" {
+		return s
+	}
+	catPath := filepath.Join(catalogDir, "igeba_catalog.db")
+	if _, err := os.Stat(catPath); err == nil {
+		if db, err := sql.Open("sqlite", catPath+"?mode=ro"); err == nil {
+			db.SetMaxOpenConns(1)
+			s.catalogDB = db
+		}
+	}
+	porPath := filepath.Join(catalogDir, "singer_portraits.db")
+	if _, err := os.Stat(porPath); err == nil {
+		if db, err := sql.Open("sqlite", porPath+"?mode=ro"); err == nil {
+			db.SetMaxOpenConns(1)
+			s.portraitsDB = db
+		}
+	}
+	return s
+}
+
+func (s *Service) Close() {
+	if s.catalogDB != nil {
+		_ = s.catalogDB.Close()
+	}
+	if s.portraitsDB != nil {
+		_ = s.portraitsDB.Close()
+	}
+}
+
+func (s *Service) Status() Status {
+	st := Status{
+		HasCatalog:   s.catalogDB != nil,
+		HasPortraits: s.portraitsDB != nil,
+	}
+	if s.catalogDB != nil {
+		_ = s.catalogDB.QueryRow(`SELECT COUNT(*) FROM source_songs`).Scan(&st.SongCount)
+		_ = s.catalogDB.QueryRow(`SELECT COUNT(*) FROM source_singers`).Scan(&st.SingerCount)
+		_ = s.catalogDB.QueryRow(`SELECT COUNT(*) FROM source_playlists`).Scan(&st.PlaylistCount)
+	}
+	return st
+}
+
+func (s *Service) LookupPortrait(artist string) string {
+	clean := strings.TrimSpace(artist)
+	if clean == "" {
+		return ""
+	}
+	// Try first artist if multi-artist string like "周杰伦/费玉清"
+	candidates := []string{clean}
+	for _, sep := range []string{"/", "、", ",", "&", " feat. ", " ft. "} {
+		if idx := strings.Index(clean, sep); idx > 0 {
+			candidates = append(candidates, strings.TrimSpace(clean[:idx]))
+			break
+		}
+	}
+
+	if s.portraitsDB != nil {
+		for _, c := range candidates {
+			key := normalizeKey(c)
+			var img string
+			err := s.portraitsDB.QueryRow(
+				`SELECT image_url FROM singer_portraits WHERE name_key = ? OR name = ? LIMIT 1`,
+				key, c,
+			).Scan(&img)
+			if err == nil && img != "" {
+				return upgradeAvatarURL(img)
+			}
+		}
+	}
+	if s.catalogDB != nil {
+		for _, c := range candidates {
+			var img string
+			err := s.catalogDB.QueryRow(
+				`SELECT image_url FROM source_singers WHERE TRIM(name) = ? LIMIT 1`,
+				c,
+			).Scan(&img)
+			if err == nil && img != "" {
+				return img
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) LookupLanguage(title, artist string) string {
+	if s.catalogDB == nil || strings.TrimSpace(title) == "" {
+		return ""
+	}
+	t := strings.TrimSpace(title)
+	a := strings.TrimSpace(artist)
+	var lang string
+	if a != "" {
+		err := s.catalogDB.QueryRow(
+			`SELECT language FROM source_songs WHERE TRIM(name) = ? AND TRIM(singer) LIKE ? LIMIT 1`,
+			t, "%"+a+"%",
+		).Scan(&lang)
+		if err == nil && strings.TrimSpace(lang) != "" {
+			return strings.TrimSpace(lang)
+		}
+	}
+	err := s.catalogDB.QueryRow(
+		`SELECT language FROM source_songs WHERE TRIM(name) = ? LIMIT 1`,
+		t,
+	).Scan(&lang)
+	if err == nil {
+		return strings.TrimSpace(lang)
+	}
+	return ""
+}
+
+func (s *Service) BuildLocalSingers(songs []model.Song) []SingerItem {
+	counts := make(map[string]int)
+	for _, song := range songs {
+		a := strings.TrimSpace(song.Artist)
+		if a == "" {
+			continue
+		}
+		counts[a]++
+	}
+	out := make([]SingerItem, 0, len(counts))
+	for name, cnt := range counts {
+		out = append(out, SingerItem{
+			Name:      name,
+			AvatarURL: s.LookupPortrait(name),
+			SongCount: cnt,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SongCount != out[j].SongCount {
+			return out[i].SongCount > out[j].SongCount
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (s *Service) ListPlaylists() []Playlist {
+	if s.catalogDB == nil {
+		return []Playlist{}
+	}
+	rows, err := s.catalogDB.Query(`
+		SELECT number, package_type, TRIM(name), picture, description, song_count
+		FROM source_playlists
+		ORDER BY sort_no ASC, song_count DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		return []Playlist{}
+	}
+	defer rows.Close()
+
+	list := make([]Playlist, 0)
+	for rows.Next() {
+		var p Playlist
+		if err := rows.Scan(&p.Number, &p.PackageType, &p.Name, &p.Picture, &p.Description, &p.SongCount); err == nil {
+			list = append(list, p)
+		}
+	}
+	return list
+}
+
+func (s *Service) GetPlaylistSongs(number string, pkgType int, localSongs []model.Song) []PlaylistSong {
+	if s.catalogDB == nil {
+		return []PlaylistSong{}
+	}
+	// Build quick lookup map for local songs by normalized title
+	localByTitle := make(map[string]model.Song, len(localSongs))
+	localByTitleArtist := make(map[string]model.Song, len(localSongs))
+	for _, ls := range localSongs {
+		nt := normalizeKey(ls.Title)
+		na := normalizeKey(ls.Artist)
+		if nt != "" {
+			if _, exists := localByTitle[nt]; !exists {
+				localByTitle[nt] = ls
+			}
+			if na != "" {
+				localByTitleArtist[nt+"|"+na] = ls
+			}
+		}
+	}
+
+	rows, err := s.catalogDB.Query(`
+		SELECT s.number, TRIM(s.name), TRIM(s.singer), TRIM(s.language), s.duration, TRIM(s.version)
+		FROM source_playlist_songs ps
+		JOIN source_songs s ON s.number = ps.song_number
+		WHERE ps.playlist_number = ? AND (? = 0 OR ps.package_type = ?)
+		ORDER BY ps.sort_no ASC
+		LIMIT 120
+	`, number, pkgType, pkgType)
+	if err != nil {
+		return []PlaylistSong{}
+	}
+	defer rows.Close()
+
+	items := make([]PlaylistSong, 0)
+	for rows.Next() {
+		var ps PlaylistSong
+		if err := rows.Scan(&ps.Number, &ps.Title, &ps.Artist, &ps.Language, &ps.Duration, &ps.Version); err != nil {
+			continue
+		}
+		nt := normalizeKey(ps.Title)
+		na := normalizeKey(ps.Artist)
+		if m, ok := localByTitleArtist[nt+"|"+na]; ok {
+			ps.LocalSongID = m.ID
+			ps.HasStems = m.HasStems || m.DualTrackMV
+		} else if m, ok := localByTitle[nt]; ok {
+			ps.LocalSongID = m.ID
+			ps.HasStems = m.HasStems || m.DualTrackMV
+		}
+		items = append(items, ps)
+	}
+	return items
+}
+
+func normalizeKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ReplaceAll(s, " ", "")
+	return s
+}
+
+func upgradeAvatarURL(u string) string {
+	return strings.ReplaceAll(u, "/w/100/h/100/", "/w/300/h/300/")
+}

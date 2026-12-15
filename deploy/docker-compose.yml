@@ -14,12 +14,14 @@ services:
       - MUSIC_DIR=/data/music
       - DOWNLOADS_DIR=/data/downloads
       - CACHE_DIR=/data/cache
+      - CATALOG_DIR=/data/catalog
       - DB_PATH=/data/db/music-ktv.db
       - WORKER_URL=http://music-ktv-worker:8090
     volumes:
       - /vol3/1000/Media/link/音乐:/data/music:ro                 # 本地歌曲目录（只读挂载）
       - /vol1/1000/Docker/music-ktv/data/downloads:/data/downloads # 在线下载入库目录
       - /vol1/1000/Docker/music-ktv/data/cache:/data/cache         # 歌词 / 封面 / AI 伴奏轨缓存
+      - /vol1/1000/Docker/music-ktv/data/catalog:/data/catalog:ro  # 可选离线元数据库 (igeba_catalog.db / singer_portraits.db)
       - /vol1/1000/Docker/music-ktv/data/db:/data/db               # SQLite 数据库
     depends_on:
       - music-ktv-worker
