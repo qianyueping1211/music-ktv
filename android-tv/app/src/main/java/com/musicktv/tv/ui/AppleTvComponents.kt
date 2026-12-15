@@ -8,7 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -174,7 +173,6 @@ fun AppleTvFocusButton(
     Surface(
         modifier = modifier
             .scale(scale)
-            .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         shape = RoundedCornerShape(999.dp),
         color = bgColor,
@@ -189,6 +187,7 @@ fun AppleTvFocusButton(
                 text = text,
                 color = textColor,
                 fontSize = fontSize,
+                maxLines = 1,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -204,6 +203,7 @@ fun AppleTvSidebarItem(
     label: String,
     selected: Boolean,
     badge: String? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -232,10 +232,9 @@ fun AppleTvSidebarItem(
     )
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .scale(scale)
-            .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
@@ -244,7 +243,7 @@ fun AppleTvSidebarItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -254,7 +253,7 @@ fun AppleTvSidebarItem(
             ) {
                 Text(text = icon, fontSize = 20.sp)
                 Text(
-                    text = label,
+                    text = label, maxLines = 1,
                     color = fgColor,
                     fontSize = 18.sp,
                     fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium

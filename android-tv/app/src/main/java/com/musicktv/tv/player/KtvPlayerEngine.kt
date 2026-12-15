@@ -46,6 +46,7 @@ class KtvPlayerEngine(
     private var currentSongId: String? = null
     private var currentSongIsVideo = false
     private var detectedMultiAudioTracks = false
+    val hasMultipleAudioTracks: Boolean get() = detectedMultiAudioTracks
     private var audioMode: String = "original"
     private var channelMode: String = "auto"
     private var pitchSemitones: Int = 0

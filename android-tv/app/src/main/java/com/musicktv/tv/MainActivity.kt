@@ -27,10 +27,11 @@ import com.musicktv.tv.model.Song
 import com.musicktv.tv.net.ServerClient
 import com.musicktv.tv.player.KtvPlayerEngine
 import com.musicktv.tv.ui.ConnectScreen
-import com.musicktv.tv.ui.IdleScreen
+import com.musicktv.tv.ui.KaraokeHome
 import com.musicktv.tv.ui.KtvPlayerScreen
 import com.musicktv.tv.ui.TvBrowseScreen
 import com.musicktv.tv.voice.VoiceRecorder
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
 
     private val showControlsState = mutableStateOf(false)
     private val controlActivityNonce = mutableLongStateOf(0L)
-    private val showQrState = mutableStateOf(true)
+    private val showQrState = mutableStateOf(false)
     private val serverUrlState = mutableStateOf("")
     private val isListeningState = mutableStateOf(false)
     private val browsingSongsState = mutableStateOf(false)
@@ -94,10 +95,12 @@ class MainActivity : ComponentActivity() {
             context = this,
             onEnded = { client.sendEnded() },
             onError = { errMsg ->
+                val failedId = client.roomState.value.current?.queueId
                 client.showVoiceBanner("播放异常：$errMsg，即将自动切歌")
                 lifecycleScope.launch {
                     delay(2200)
-                    client.sendEnded()
+                    if (failedId != null && failedId == client.roomState.value.current?.queueId &&
+                        engine.primaryPlayer.playerError != null) client.sendEnded()
                 }
             }
         )
@@ -119,14 +122,20 @@ class MainActivity : ComponentActivity() {
             var showQr by showQrState
 
             // Auto-hide Apple TV bottom glass control dock after 10s of inactivity
-            LaunchedEffect(showControls, activityNonce) {
-                if (showControls) {
+            LaunchedEffect(showControls, activityNonce, isListening) {
+                if (showControls && !isListening) {
                     delay(10_000)
                     showControls = false
                 }
             }
             var browsingSongs by browsingSongsState
 
+            var browseTab by remember { mutableStateOf("library") }
+            val browse: (String) -> Unit = { tab ->
+                browseTab = tab
+                showControls = false
+                browsingSongs = true
+            }
             var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
             var librarySingers by remember { mutableStateOf<List<SingerItem>>(emptyList()) }
             var catalogPlaylists by remember { mutableStateOf<List<CatalogPlaylist>>(emptyList()) }
@@ -137,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     browsingSongs -> browsingSongs = false
                     roomState.current != null && showControls -> showControls = false
-                    roomState.current != null -> browsingSongs = true
+                    roomState.current != null -> browse("library")
                     else -> {
                         val now = System.currentTimeMillis()
                         if (now - lastBackPressMs < 2000L) {
@@ -150,15 +159,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(serverUrl, browsingSongs, libraryVersion) {
-                if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty() || libraryVersion > 0L)) {
+            LaunchedEffect(serverUrl, connected, libraryVersion) {
+                if (serverUrl.isNotBlank() && connected) {
                     loadingSongs = true
-                    librarySongs = client.fetchSongs()
-                    librarySingers = client.fetchSingers()
+                    val songs = async { client.fetchSongs() }
+                    val singers = async { client.fetchSingers() }
                     client.refreshTasks()
-                    if (catalogPlaylists.isEmpty()) {
+                    if (catalogPlaylists.isEmpty() || libraryVersion > 0L) {
                         catalogPlaylists = client.fetchPlaylists()
                     }
+                    librarySingers = singers.await()
+                    librarySongs = songs.await()
                     loadingSongs = false
                 }
             }
@@ -191,6 +202,14 @@ class MainActivity : ComponentActivity() {
             }
 
             // Sync media item when current song or stem availability changes
+            var hadSong by remember { mutableStateOf(false) }
+            LaunchedEffect(roomState.current?.queueId) {
+                // A phone order or a completed download can start the first song.
+                if (!hadSong && roomState.current != null) browsingSongs = false
+                hadSong = roomState.current != null
+                if (!hadSong) showControls = false
+            }
+
             LaunchedEffect(roomState.current?.queueId, roomState.current?.song?.hasStems, serverUrl) {
                 val cur = roomState.current
                 if (cur == null || serverUrl.isBlank()) {
@@ -201,6 +220,9 @@ class MainActivity : ComponentActivity() {
                     val keepPos = if (cur.queueId == loadedQueueId) engine.currentPositionMs else 0L
                     loadedQueueId = cur.queueId
                     loadedHasStems = cur.song.hasStems
+                    lyrics = emptyList()
+                    positionMs = keepPos
+                    durationMs = 0L
                     engine.loadSong(serverUrl, cur.song, roomState.isPlaying)
                     if (keepPos > 0L) engine.seekTo(keepPos)
                     engine.applyAudioMix(
@@ -255,7 +277,7 @@ class MainActivity : ComponentActivity() {
                     positionMs = engine.currentPositionMs
                     durationMs = engine.durationMs
                     engine.syncVocalDrift()
-                    if (tick % 6 == 0) {
+                    if (tick % 6 == 0 && engine.primaryPlayer.playbackState == androidx.media3.common.Player.STATE_READY) {
                         client.sendProgress(positionMs, durationMs, engine.isActuallyPlaying)
                     }
                     tick++
@@ -272,6 +294,11 @@ class MainActivity : ComponentActivity() {
             }
 
             val openSetup: () -> Unit = {
+                librarySongs = emptyList()
+                librarySingers = emptyList()
+                catalogPlaylists = emptyList()
+                showControls = false
+                showQr = false
                 client.disconnect()
                 engine.clear()
                 serverUrlState.value = ""
@@ -296,6 +323,7 @@ class MainActivity : ComponentActivity() {
 
                 browsingSongs -> {
                     TvBrowseScreen(
+                        initialTab = browseTab,
                         serverUrl = serverUrl,
                         songs = librarySongs,
                         singers = librarySingers,
@@ -387,12 +415,15 @@ class MainActivity : ComponentActivity() {
                 }
 
                 roomState.current == null -> {
-                    IdleScreen(
+                    KaraokeHome(
+                        songs = librarySongs.size,
+                        singers = librarySingers.size,
+                        charts = catalogPlaylists.size,
                         serverUrl = serverUrl,
                         connected = connected,
                         isListening = isListening,
                         voiceBanner = voiceBanner,
-                        onBrowseSongs = { browsingSongs = true },
+                        onOpen = browse,
                         onVoiceClick = { triggerVoiceCapture() },
                         onChangeServer = openSetup
                     )
@@ -410,17 +441,15 @@ class MainActivity : ComponentActivity() {
                         showQr = showQr,
                         isListening = isListening,
                         voiceBanner = voiceBanner,
-                        onBrowseSongs = {
-                            showControls = false
-                            browsingSongs = true
-                        },
+                        onBrowseSongs = { browse("library") },
+                        onQueue = { browse("queue") },
                         onVoiceClick = { triggerVoiceCapture() },
                         onTogglePlay = { client.sendControl("toggle_play") },
                         onReplay = { client.sendControl("replay") },
                         onNext = { client.sendControl("next") },
                         onCycleAudioMode = {
                             val next = when (roomState.audioMode) {
-                                "original" -> "guide"
+                                "original" -> if (engine.hasMultipleAudioTracks) "accompaniment" else "guide"
                                 "guide" -> "accompaniment"
                                 else -> "original"
                             }
@@ -447,10 +476,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (showControlsState.value) {
-            controlActivityNonce.longValue = System.currentTimeMillis()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Focused Compose buttons consume directional keys before Activity.onKeyDown.
+        if (event.action == KeyEvent.ACTION_DOWN && showControlsState.value) {
+            controlActivityNonce.longValue = event.eventTime
         }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (serverUrlState.value.isNotBlank() &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {
@@ -462,6 +496,9 @@ class MainActivity : ComponentActivity() {
         }
         val hasSong = client.roomState.value.current != null && serverUrlState.value.isNotBlank()
         if (hasSong) {
+            if ((event?.repeatCount ?: 0) > 0 && !showControlsState.value &&
+                keyCode in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return true
             when (keyCode) {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (!showControlsState.value) {
@@ -469,12 +506,22 @@ class MainActivity : ComponentActivity() {
                         return true
                     }
                 }
+                KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (event?.repeatCount == 0 && (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) != client.roomState.value.isPlaying) {
+                        client.sendControl("toggle_play")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    if (event?.repeatCount == 0) client.sendControl("replay")
+                    return true
+                }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    client.sendControl("toggle_play")
+                    if (event?.repeatCount == 0) client.sendControl("toggle_play")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                    client.sendControl("next")
+                    if (event?.repeatCount == 0) client.sendControl("next")
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {

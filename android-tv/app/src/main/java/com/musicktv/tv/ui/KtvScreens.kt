@@ -1,7 +1,14 @@
 package com.musicktv.tv.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.BoxWithConstraints
+import kotlinx.coroutines.delay
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -21,9 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -36,11 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
-import coil.compose.AsyncImage
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.LrcLine
 import com.musicktv.tv.model.RoomState
@@ -62,6 +62,7 @@ fun ConnectScreen(
     onRescan: () -> Unit,
     onConnect: (String) -> Unit
 ) {
+    var invalid by remember { mutableStateOf(false) }
     var manualInput by remember(initialUrl) {
         mutableStateOf(initialUrl.ifBlank { "http://192.168.3.11:28080" })
     }
@@ -142,7 +143,8 @@ fun ConnectScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = manualInput,
-                        onValueChange = { manualInput = it },
+                        onValueChange = { manualInput = it; invalid = false },
+                        isError = invalid,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -154,117 +156,14 @@ fun ConnectScreen(
                     )
                     Spacer(modifier = Modifier.height(18.dp))
                     AppleTvFocusButton(
-                        text = "立即进入包厢",
+                        text = if (invalid) "请检查地址和端口" else "立即进入包厢",
                         accent = true,
-                        onClick = { onConnect(manualInput) },
+                        onClick = {
+                            val raw = manualInput.trim()
+                            val url = if ("://" in raw) raw else "http://$raw"
+                            if (url.toHttpUrlOrNull() == null) invalid = true else onConnect(url)
+                        },
                         modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun IdleScreen(
-    serverUrl: String,
-    connected: Boolean,
-    isListening: Boolean,
-    voiceBanner: String?,
-    onBrowseSongs: () -> Unit,
-    onVoiceClick: () -> Unit,
-    onChangeServer: () -> Unit
-) {
-    val mobileUrl = "$serverUrl/m/"
-    val qrBitmap = remember(mobileUrl) { generateQrBitmap(mobileUrl, 360) }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        AppleAmbientBackground(coverUrl = null)
-        VoiceBannerOverlay(banner = voiceBanner, isListening = isListening)
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 76.dp, vertical = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1.25f)) {
-                ApplePillBadge(
-                    text = if (connected) "● 客厅包厢就绪 · 已连 NAS" else "○ 正在重连 NAS...",
-                    color = if (connected) Color(0x3330D158) else Color(0x33FF9F0A),
-                    textColor = if (connected) Color(0xFF63E688) else Color(0xFFFFD60A)
-                )
-                Spacer(modifier = Modifier.height(22.dp))
-                Text(
-                    text = "今晚想唱什么？",
-                    color = AppleTvColors.TextPrimary,
-                    fontSize = 58.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1.4).sp
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "按确认键进入 KTV 点歌大厅，或微信扫码、语音点播您想唱的歌。",
-                    color = AppleTvColors.TextSecondary,
-                    fontSize = 22.sp,
-                    lineHeight = 34.sp
-                )
-                Spacer(modifier = Modifier.height(38.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    AppleTvFocusButton(
-                        text = "🎵 进入点歌大厅",
-                        accent = true,
-                        fontSize = 18.sp,
-                        padding = PaddingValues(horizontal = 28.dp, vertical = 16.dp),
-                        onClick = onBrowseSongs
-                    )
-                    AppleTvFocusButton(
-                        text = if (isListening) "⏹ 结束聆听" else "🎙️ 语音点歌",
-                        accent = isListening,
-                        fontSize = 18.sp,
-                        padding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                        onClick = onVoiceClick
-                    )
-                    AppleTvFocusButton(
-                        text = "切换 NAS",
-                        fontSize = 16.sp,
-                        padding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                        onClick = onChangeServer
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(48.dp))
-
-            AppleGlassCard(cornerRadius = 30.dp) {
-                Column(
-                    modifier = Modifier.padding(30.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (qrBitmap != null) {
-                        Image(
-                            bitmap = qrBitmap,
-                            contentDescription = "手机扫码点歌",
-                            modifier = Modifier
-                                .size(230.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.White)
-                                .padding(10.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "微信 / 相机扫码点歌",
-                        color = AppleTvColors.TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = mobileUrl,
-                        color = AppleTvColors.TextSecondary,
-                        fontSize = 13.sp
                     )
                 }
             }
@@ -285,6 +184,7 @@ fun KtvPlayerScreen(
     isListening: Boolean,
     voiceBanner: String?,
     onBrowseSongs: () -> Unit,
+    onQueue: () -> Unit,
     onVoiceClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onReplay: () -> Unit,
@@ -299,7 +199,12 @@ fun KtvPlayerScreen(
     val song = current.song
     val coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null
     val mobileUrl = "$serverUrl/m/"
-    val miniQr = remember(mobileUrl) { generateQrBitmap(mobileUrl, 200) }
+    val miniQr = remember(mobileUrl, showQr) { if (showQr) generateQrBitmap(mobileUrl, 320) else null }
+    var intro by remember(current.queueId) { mutableStateOf(true) }
+    LaunchedEffect(current.queueId) {
+        delay(5500)
+        intro = false
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (song.mediaType == "video") {
@@ -308,9 +213,12 @@ fun KtvPlayerScreen(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
+                        isFocusable = false
+                        descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                         player = engine.primaryPlayer
                     }
                 },
+                onRelease = { it.player = null },
                 update = { view ->
                     if (view.player != engine.primaryPlayer) {
                         view.player = engine.primaryPlayer
@@ -327,7 +235,8 @@ fun KtvPlayerScreen(
                 lyrics = lyrics,
                 positionMs = positionMs,
                 songTitle = song.title,
-                songArtist = song.artist.ifBlank { "未知歌手" }
+                songArtist = song.artist.ifBlank { "未知歌手" },
+                controls = showControls, qrVisible = showQr
             )
         }
 
@@ -335,7 +244,7 @@ fun KtvPlayerScreen(
         val nextSong = roomState.queue.firstOrNull()?.song
         val modeLabel = when (roomState.audioMode) {
             "accompaniment" -> "纯伴奏"
-            "guide" -> "导唱"
+            "guide" -> if (engine.hasMultipleAudioTracks) "原唱" else "导唱"
             else -> "原唱"
         }
         val pitchBadge = when {
@@ -343,72 +252,39 @@ fun KtvPlayerScreen(
             roomState.pitchSemitones < 0 -> "降${-roomState.pitchSemitones}调"
             else -> ""
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(horizontal = 36.dp, vertical = 22.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppleGlassCard(cornerRadius = 999.dp, fillColor = Color(0x9912121A)) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (coverUrl != null) {
-                        AsyncImage(
-                            model = coverUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    }
-                    Text(
-                        text = if (roomState.isPlaying) "${song.title}${if (song.artist.isNotBlank()) " · ${song.artist}" else ""}" else "⏸ 已暂停 · ${song.title}",
-                        color = AppleTvColors.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    ApplePillBadge(text = modeLabel, color = Color(0x44FA2D48))
-                    if (song.hasStems || song.dualTrackMv) {
-                        ApplePillBadge(text = "AI双轨", color = Color(0x3330D158), textColor = Color(0xFF63E688))
-                    } else if (roomState.audioMode != "original") {
-                        ApplePillBadge(text = "实时消人声", color = Color(0x330A84FF), textColor = Color(0xFF64B5FF))
-                    }
-                    if (pitchBadge.isNotBlank()) {
-                        ApplePillBadge(text = pitchBadge, color = Color(0x33FFD68A), textColor = AppleTvColors.Champagne)
+        val ending = nextSong != null && durationMs - positionMs in 1L..12000L
+        AnimatedVisibility(visible = song.mediaType != "video" || intro || ending || showControls || !roomState.isPlaying,
+            enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = if (showQr) 165.dp else 32.dp, top = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppleGlassCard(Modifier.weight(1.65f), cornerRadius = 24.dp, fillColor = Color(0xCC111119)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ApplePillBadge(if (roomState.isPlaying) modeLabel else "已暂停", color = Color(0xCCCF2348))
+                        Text(listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                            modifier = Modifier.weight(1f), color = Color.White, fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (pitchBadge.isNotBlank()) ApplePillBadge(pitchBadge, textColor = AppleTvColors.Champagne)
                     }
                 }
-            }
-
-            AppleGlassCard(cornerRadius = 999.dp, fillColor = Color(0x8812121A)) {
-                Text(
-                    text = if (nextSong != null) "下一首：${nextSong.title}" else "已点 ${roomState.queue.size} 首 · 按返回键点歌",
-                    color = AppleTvColors.TextSecondary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                )
+                AppleGlassCard(Modifier.weight(1f), cornerRadius = 24.dp, fillColor = Color(0xCC111119)) {
+                    Text(if (nextSong != null) "下一首  ${nextSong.title}" else "按 ↑ 控制播放 · 返回点歌",
+                        color = if (ending) AppleTvColors.Champagne else Color.White,
+                        fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp))
+                }
             }
         }
 
         // Top-center Apple TV Siri-style Voice Feedback Banner
         VoiceBannerOverlay(banner = voiceBanner, isListening = isListening)
 
-        // Subtle bottom-right glass QR card
+        // Keep the bottom of the MV clear for embedded subtitles.
         if (showQr && miniQr != null) {
             AppleGlassCard(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 30.dp, bottom = if (showControls) 164.dp else 28.dp),
+                    .align(Alignment.TopEnd)
+                    .padding(end = 26.dp, top = 20.dp),
                 cornerRadius = 18.dp,
                 fillColor = Color(0x9912121A)
             ) {
@@ -464,6 +340,8 @@ fun KtvPlayerScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 24.dp)
         ) {
+            val playFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { playFocus.requestFocus() }
             val chText = when (roomState.channelMode) {
                 "left" -> "声道：左"
                 "right" -> "声道：右"
@@ -482,47 +360,50 @@ fun KtvPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Row 1: Primary 6 KTV Actions (generous spacing, 10-foot readable)
+                    // Primary playback actions
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AppleTvFocusButton(
-                            text = "🎵 点歌台",
+                            text = "点歌台",
                             accent = true,
                             fontSize = 17.sp,
                             padding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                             onClick = onBrowseSongs
                         )
                         AppleTvFocusButton(
-                            text = if (roomState.isPlaying) "⏸ 暂停" else "▶ 继续",
+                            text = if (roomState.isPlaying) "暂停" else "继续",
                             fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
+                            modifier = Modifier.focusRequester(playFocus),
                             onClick = onTogglePlay
                         )
+                        AppleTvFocusButton("已点 ${roomState.queue.size}", onQueue,
+                            fontSize = 17.sp, padding = PaddingValues(16.dp, 12.dp))
                         AppleTvFocusButton(
-                            text = "↺ 重唱",
+                            text = "重唱",
                             fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
                             onClick = onReplay
                         )
                         AppleTvFocusButton(
-                            text = "⏭ 切歌",
+                            text = "切歌",
                             fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
                             onClick = onNext
                         )
                         AppleTvFocusButton(
-                            text = "🎤 $modeLabel",
+                            text = "声轨 · $modeLabel",
                             fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
                             onClick = onCycleAudioMode
                         )
                         AppleTvFocusButton(
                             text = if (isListening) "⏹ 结束" else "🎙️ 语音",
                             accent = isListening,
                             fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
                             onClick = onVoiceClick
                         )
                     }
@@ -581,81 +462,41 @@ private fun KtvGiantLyricsStage(
     lyrics: List<LrcLine>,
     positionMs: Long,
     songTitle: String,
-    songArtist: String
+    songArtist: String,
+    controls: Boolean,
+    qrVisible: Boolean
 ) {
-    val activeIdx = remember(lyrics, positionMs) {
-        if (lyrics.isEmpty()) -1
-        else lyrics.indexOfLast { it.timeMs <= positionMs + 180L }.coerceAtLeast(0)
-    }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeIdx) {
-        if (activeIdx >= 0) {
-            listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 88.dp, vertical = 96.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (lyrics.isEmpty()) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = songTitle,
-                    color = Color.White,
-                    fontSize = 52.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "$songArtist  ·  暂无同步歌词",
-                    color = AppleTvColors.TextSecondary,
-                    fontSize = 24.sp,
-                    textAlign = TextAlign.Center
-                )
+    // LRC provides line timestamps. Keep the current line centered even on seeks and replays.
+    val index = lyrics.indexOfLast { it.timeMs <= positionMs }
+    val current = lyrics.getOrNull(index)?.text ?: songTitle
+    val next = lyrics.getOrNull(index + 1)
+    val lead = (next?.timeMs ?: 0L) - positionMs
+    val cue = index == -1 && lead in 1L..3000L
+    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 48.dp, end = if (qrVisible) 162.dp else 48.dp,
+        top = 78.dp, bottom = if (controls) 178.dp else 42.dp), contentAlignment = Alignment.Center) {
+        val compact = maxHeight < 250.dp
+        val width = maxWidth.value
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
+            if (!compact || cue) {
+                Text(if (cue) "准备开唱   ${(lead + 999) / 1000}" else lyrics.getOrNull(index - 1)?.text.orEmpty(),
+                    color = if (cue) AppleTvColors.Champagne else Color(0x88FFFFFF),
+                    fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        } else {
-            LazyColumn(
-                state = listState,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(vertical = 150.dp),
-                verticalArrangement = Arrangement.spacedBy(30.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(lyrics) { idx, line ->
-                    val isActive = idx == activeIdx
-                    val isNext = idx == activeIdx + 1
-                    val alpha by animateFloatAsState(
-                        targetValue = when {
-                            isActive -> 1.0f
-                            isNext -> 0.56f
-                            idx == activeIdx - 1 -> 0.34f
-                            else -> 0.16f
-                        },
-                        label = "ktvLrcAlpha"
-                    )
-                    val scale by animateFloatAsState(
-                        targetValue = if (isActive) 1.04f else 0.96f,
-                        label = "ktvLrcScale"
-                    )
-                    Text(
-                        text = line.text,
-                        color = if (isActive) Color.White else AppleTvColors.TextPrimary,
-                        fontSize = if (isActive) 50.sp else 32.sp,
-                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        lineHeight = if (isActive) 64.sp else 44.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .scale(scale)
-                            .alpha(alpha)
-                    )
-                }
+            AnimatedContent(targetState = current, transitionSpec = {
+                (fadeIn(tween(120)) + slideInVertically(tween(150)) { it / 5 }) togetherWith
+                    (fadeOut(tween(90)) + slideOutVertically(tween(120)) { -it / 5 })
+            }, label = "currentLyric") { line ->
+                val size = (width * 1.85f / line.length.coerceAtLeast(1))
+                    .coerceIn(24f, if (compact) 36f else 50f)
+                Text(line, color = Color.White, fontSize = size.sp, lineHeight = (size + 10f).sp,
+                    fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                    maxLines = if (compact) 2 else 3, overflow = TextOverflow.Ellipsis)
             }
+            Text(if (lyrics.isEmpty()) "$songArtist  ·  暂无同步歌词" else next?.text.orEmpty(),
+                color = AppleTvColors.Champagne, textAlign = TextAlign.Center,
+                fontSize = if (compact) 22.sp else 30.sp, lineHeight = if (compact) 28.sp else 38.sp,
+                maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
