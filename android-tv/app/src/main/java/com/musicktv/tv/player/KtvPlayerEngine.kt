@@ -1,19 +1,40 @@
 package com.musicktv.tv.player
 
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.musicktv.tv.model.Song
 import kotlin.math.abs
 
+@OptIn(UnstableApi::class)
 class KtvPlayerEngine(
     context: Context,
     private val onEnded: () -> Unit
 ) {
-    val primaryPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
+    private val vocalCanceller = VocalCancelAudioProcessor()
+
+    val primaryPlayer: ExoPlayer = run {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                ctx: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(ctx)
+                    .setAudioProcessors(arrayOf(vocalCanceller))
+                    .build()
+            }
+        }
+        ExoPlayer.Builder(context, renderersFactory).build()
+    }
     private val vocalPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
 
     private var usingDualAudioStems = false
@@ -94,7 +115,13 @@ class KtvPlayerEngine(
     private fun applyVolumes() {
         primaryPlayer.volume = masterVolume
         if (usingDualAudioStems) {
+            vocalCanceller.vocalMix = 1.0f
             vocalPlayer.volume = masterVolume * vocalVolume
+        } else if (!currentSongIsDualMv) {
+            // Instant real-time vocal reduction fallback for unseparated MP3s
+            vocalCanceller.vocalMix = vocalVolume
+        } else {
+            vocalCanceller.vocalMix = 1.0f
         }
     }
 

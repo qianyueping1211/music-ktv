@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -106,6 +107,24 @@ class MainActivity : ComponentActivity() {
 
             var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
             var loadingSongs by remember { mutableStateOf(false) }
+            var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+            BackHandler(enabled = serverUrl.isNotBlank()) {
+                when {
+                    browsingSongs -> browsingSongs = false
+                    roomState.current != null && showControls -> showControls = false
+                    roomState.current != null -> browsingSongs = true
+                    else -> {
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressMs < 2000L) {
+                            finish()
+                        } else {
+                            lastBackPressMs = now
+                            client.showVoiceBanner("再按一次返回键退出 Music KTV")
+                        }
+                    }
+                }
+            }
 
             LaunchedEffect(serverUrl, browsingSongs) {
                 if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty())) {
@@ -314,10 +333,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (browsingSongsState.value && keyCode == KeyEvent.KEYCODE_BACK) {
-            browsingSongsState.value = false
-            return true
-        }
         if (serverUrlState.value.isNotBlank() &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {
@@ -333,12 +348,6 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (!showControlsState.value) {
                         showControlsState.value = true
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (showControlsState.value) {
-                        showControlsState.value = false
                         return true
                     }
                 }

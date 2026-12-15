@@ -552,7 +552,9 @@ private fun AppleMusicSingStage(
                 }
                 ApplePillBadge(text = modeBadge, color = Color(0x33FA2D48))
                 if (hasStems) {
-                    ApplePillBadge(text = "AI 双轨就绪", color = Color(0x2E30D158), textColor = Color(0xFF63E688))
+                    ApplePillBadge(text = "AI 双轨伴奏", color = Color(0x2E30D158), textColor = Color(0xFF63E688))
+                } else if (audioMode != "original") {
+                    ApplePillBadge(text = "实时消人声", color = Color(0x2E0A84FF), textColor = Color(0xFF64B5FF))
                 }
             }
 
