@@ -93,20 +93,16 @@ func (s *Server) Handler() http.Handler {
 	// Embedded Web UIs (/m mobile remote, /admin dashboard)
 	mobileFS, _ := fs.Sub(web.Assets, "mobile")
 	adminFS, _ := fs.Sub(web.Assets, "admin")
-	mux.Handle("/m/", http.StripPrefix("/m/", http.FileServer(http.FS(mobileFS))))
+	mux.Handle("GET /m/", http.StripPrefix("/m/", http.FileServer(http.FS(mobileFS))))
 	mux.HandleFunc("GET /m", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/m/", http.StatusFound)
 	})
-	mux.Handle("/admin/", http.StripPrefix("/admin/", http.FileServer(http.FS(adminFS))))
+	mux.Handle("GET /admin/", http.StripPrefix("/admin/", http.FileServer(http.FS(adminFS))))
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 	})
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/m/", http.StatusFound)
-			return
-		}
-		http.NotFound(w, r)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/m/", http.StatusFound)
 	})
 
 	return withCORS(mux)
