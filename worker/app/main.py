@@ -24,6 +24,35 @@ app = FastAPI(title="Music KTV Media Worker", version="1.0.0")
 
 job_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue()
 jobs_state: Dict[str, Dict[str, Any]] = {}
+cancelled_jobs: set = set()
+active_procs: Dict[str, subprocess.Popen] = {}
+proc_lock = threading.Lock()
+
+
+def parse_ytdlp_progress(line: str) -> Optional[int]:
+    m = re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line or "")
+    if not m:
+        return None
+    try:
+        return max(0, min(100, int(float(m.group(1)))))
+    except ValueError:
+        return None
+
+
+def is_cancelled(job_id: str) -> bool:
+    return job_id in cancelled_jobs
+
+
+def run_cancellable(job_id: str, cmd: List[str], env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with proc_lock:
+        active_procs[job_id] = proc
+    try:
+        out, err = proc.communicate()
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    finally:
+        with proc_lock:
+            active_procs.pop(job_id, None)
 
 
 class DownloadJobRequest(BaseModel):
@@ -150,7 +179,7 @@ def normalize_search_entries(entries: List[Dict[str, Any]], source: str) -> List
     return items
 
 
-def run_demucs_two_stems(input_path: Path, stems_out_dir: Path) -> bool:
+def run_demucs_two_stems(input_path: Path, stems_out_dir: Path, job_id: str = "") -> bool:
     stems_out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ktv_demucs_") as tmp:
         tmp_dir = Path(tmp)
@@ -169,7 +198,9 @@ def run_demucs_two_stems(input_path: Path, stems_out_dir: Path) -> bool:
             str(tmp_dir),
             str(input_path),
         ]
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        res = run_cancellable(job_id, cmd, env=env) if job_id else subprocess.run(cmd, env=env, capture_output=True, text=True)
+        if job_id and is_cancelled(job_id):
+            raise RuntimeError("cancelled")
         if res.returncode != 0:
             raise RuntimeError(f"demucs failed: {res.stderr[-400:]}")
 
@@ -244,6 +275,20 @@ def mux_dual_track_video(video_path: Path, instrumental_path: Path) -> Path:
 
 
 def process_download_job(req: DownloadJobRequest) -> None:
+    if is_cancelled(req.job_id):
+        post_callback(
+            {
+                "job_id": req.job_id,
+                "type": "download",
+                "status": "cancelled",
+                "progress": 0,
+                "message": "已取消",
+                "title": req.title,
+                "source": req.source,
+            }
+        )
+        return
+
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     base_name = sanitize_filename(f"{req.artist} - {req.title}" if req.artist else req.title)
     tag = f"[{req.source}]"
@@ -254,8 +299,8 @@ def process_download_job(req: DownloadJobRequest) -> None:
             "job_id": req.job_id,
             "type": "download",
             "status": "running",
-            "progress": 10,
-            "message": "正在下载视频流（无广告）...",
+            "progress": 2,
+            "message": "正在解析并拉取视频流...",
             "title": req.title,
             "source": req.source,
         }
@@ -264,6 +309,7 @@ def process_download_job(req: DownloadJobRequest) -> None:
     cmd = [
         "yt-dlp",
         "--no-playlist",
+        "--newline",
         "-f",
         "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best",
         "--merge-output-format",
@@ -274,16 +320,61 @@ def process_download_job(req: DownloadJobRequest) -> None:
     ]
     if req.proxy:
         cmd.extend(["--proxy", req.proxy])
+    if req.cookie:
+        cmd.extend(["--add-header", f"Cookie:{req.cookie}"])
 
-    cookie_file: Optional[str] = None
     try:
-        if req.cookie:
-            # Pass Cookie header directly for Bilibili SESSDATA convenience
-            cmd.extend(["--add-header", f"Cookie:{req.cookie}"])
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        )
+        with proc_lock:
+            active_procs[req.job_id] = proc
 
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr[-400:] or "yt-dlp failed")
+        last_pct = -1
+        tail_lines: List[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            tail_lines.append(line.strip())
+            if len(tail_lines) > 12:
+                tail_lines.pop(0)
+            pct = parse_ytdlp_progress(line)
+            if pct is not None:
+                scaled = int(pct * (0.55 if req.auto_separate else 0.95))
+                if scaled >= last_pct + 4 or pct == 100:
+                    last_pct = scaled
+                    post_callback(
+                        {
+                            "job_id": req.job_id,
+                            "type": "download",
+                            "status": "running",
+                            "progress": max(3, scaled),
+                            "message": f"正在下载视频流 {pct}%...",
+                            "title": req.title,
+                            "source": req.source,
+                        }
+                    )
+        rc = proc.wait()
+        with proc_lock:
+            active_procs.pop(req.job_id, None)
+
+        if is_cancelled(req.job_id):
+            for f in DOWNLOADS_DIR.glob(f"{base_name} {tag}.*"):
+                f.unlink(missing_ok=True)
+            post_callback(
+                {
+                    "job_id": req.job_id,
+                    "type": "download",
+                    "status": "cancelled",
+                    "progress": 0,
+                    "message": "已取消下载",
+                    "title": req.title,
+                    "source": req.source,
+                }
+            )
+            return
+
+        if rc != 0:
+            raise RuntimeError(" | ".join(tail_lines[-4:]) or "yt-dlp failed")
 
         expected = DOWNLOADS_DIR / f"{base_name} {tag}.mp4"
         downloaded = expected
@@ -302,7 +393,7 @@ def process_download_job(req: DownloadJobRequest) -> None:
                     "job_id": req.job_id,
                     "type": "download",
                     "status": "running",
-                    "progress": 55,
+                    "progress": 62,
                     "message": "下载完成，正在 AI 分离人声与伴奏...",
                     "title": req.title,
                     "source": req.source,
@@ -310,9 +401,20 @@ def process_download_job(req: DownloadJobRequest) -> None:
             )
             sid = song_id_from_path(str(downloaded))
             stems_dir = CACHE_DIR / "stems" / sid
-            run_demucs_two_stems(downloaded, stems_dir)
+            run_demucs_two_stems(downloaded, stems_dir, job_id=req.job_id)
             has_stems = True
             if downloaded.suffix.lower() in {".mp4", ".mkv", ".webm"}:
+                post_callback(
+                    {
+                        "job_id": req.job_id,
+                        "type": "download",
+                        "status": "running",
+                        "progress": 90,
+                        "message": "正在封装双音轨 MV...",
+                        "title": req.title,
+                        "source": req.source,
+                    }
+                )
                 dual_file = mux_dual_track_video(downloaded, stems_dir / "instrumental.m4a")
                 downloaded.unlink(missing_ok=True)
                 downloaded = dual_file
@@ -333,6 +435,19 @@ def process_download_job(req: DownloadJobRequest) -> None:
             }
         )
     except Exception as exc:
+        if is_cancelled(req.job_id):
+            post_callback(
+                {
+                    "job_id": req.job_id,
+                    "type": "download",
+                    "status": "cancelled",
+                    "progress": 0,
+                    "message": "已取消",
+                    "title": req.title,
+                    "source": req.source,
+                }
+            )
+            return
         post_callback(
             {
                 "job_id": req.job_id,
@@ -344,12 +459,23 @@ def process_download_job(req: DownloadJobRequest) -> None:
                 "source": req.source,
             }
         )
-    finally:
-        if cookie_file and os.path.exists(cookie_file):
-            os.unlink(cookie_file)
 
 
 def process_separate_job(req: SeparateJobRequest) -> None:
+    if is_cancelled(req.job_id):
+        post_callback(
+            {
+                "job_id": req.job_id,
+                "type": "separate",
+                "status": "cancelled",
+                "progress": 0,
+                "message": "已取消",
+                "song_id": req.song_id,
+                "title": req.title,
+            }
+        )
+        return
+
     post_callback(
         {
             "job_id": req.job_id,
@@ -367,7 +493,7 @@ def process_separate_job(req: SeparateJobRequest) -> None:
             raise FileNotFoundError(f"source file not found: {src}")
 
         stems_dir = CACHE_DIR / "stems" / req.song_id
-        run_demucs_two_stems(src, stems_dir)
+        run_demucs_two_stems(src, stems_dir, job_id=req.job_id)
 
         post_callback(
             {
@@ -383,6 +509,19 @@ def process_separate_job(req: SeparateJobRequest) -> None:
             }
         )
     except Exception as exc:
+        if is_cancelled(req.job_id):
+            post_callback(
+                {
+                    "job_id": req.job_id,
+                    "type": "separate",
+                    "status": "cancelled",
+                    "progress": 0,
+                    "message": "已取消",
+                    "song_id": req.song_id,
+                    "title": req.title,
+                }
+            )
+            return
         post_callback(
             {
                 "job_id": req.job_id,
@@ -463,6 +602,19 @@ def enqueue_download(req: DownloadJobRequest) -> Dict[str, Any]:
 def enqueue_separate(req: SeparateJobRequest) -> Dict[str, Any]:
     job_queue.put({"kind": "separate", "req": req})
     return {"queued": True, "job_id": req.job_id}
+
+
+@app.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> Dict[str, Any]:
+    cancelled_jobs.add(job_id)
+    with proc_lock:
+        proc = active_procs.get(job_id)
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return {"cancelled": True, "job_id": job_id}
 
 
 @app.get("/jobs/{job_id}")

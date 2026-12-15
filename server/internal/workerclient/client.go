@@ -94,6 +94,10 @@ func (c *Client) StartSeparate(req SeparateRequest) error {
 	return c.postJSON("/jobs/separate", req)
 }
 
+func (c *Client) CancelJob(jobID string) error {
+	return c.postJSON("/jobs/"+jobID+"/cancel", map[string]any{})
+}
+
 func (c *Client) postJSON(path string, payload any) error {
 	if c.baseURL == "" {
 		return fmt.Errorf("worker URL not configured")

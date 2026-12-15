@@ -2,6 +2,7 @@ import unittest
 from app.main import (
     normalize_search_entries,
     parse_bili_duration,
+    parse_ytdlp_progress,
     sanitize_filename,
     song_id_from_path,
     strip_html_tags,
@@ -12,6 +13,10 @@ class WorkerHelpersTest(unittest.TestCase):
     def test_sanitize_filename(self):
         self.assertEqual(sanitize_filename('周杰伦 / 晴天: "KTV"'), "周杰伦 晴天 KTV")
         self.assertEqual(sanitize_filename("   "), "untitled")
+
+    def test_ytdlp_progress(self):
+        self.assertEqual(parse_ytdlp_progress("[download]  42.8% of 18.2MiB at 3.2MiB/s ETA 00:03"), 42)
+        self.assertIsNone(parse_ytdlp_progress("[Merger] Merging formats"))
 
     def test_bili_helpers(self):
         self.assertEqual(strip_html_tags('<em class="keyword">红豆</em> KTV 伴奏'), "红豆 KTV 伴奏")

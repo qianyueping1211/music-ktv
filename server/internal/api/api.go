@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
+	mux.HandleFunc("POST /api/tasks/{id}/cancel", s.handleCancelTask)
 	mux.HandleFunc("POST /api/internal/task-callback", s.handleTaskCallback)
 
 	// Admin
@@ -422,6 +423,37 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": tasks})
+}
+
+func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("id")
+	if jobID == "" {
+		writeErr(w, http.StatusBadRequest, "missing task id")
+		return
+	}
+	_ = s.worker.CancelJob(jobID)
+	task := model.Task{
+		ID:       jobID,
+		Type:     "download",
+		Status:   "cancelled",
+		Progress: 0,
+		Message:  "已取消",
+	}
+	// Preserve existing title/type if found
+	if all, err := s.store.ListTasks(50); err == nil {
+		for _, t := range all {
+			if t.ID == jobID {
+				task.Type = t.Type
+				task.Title = t.Title
+				task.SongID = t.SongID
+				task.Source = t.Source
+				break
+			}
+		}
+	}
+	_ = s.store.UpsertTask(task)
+	s.room.BroadcastEvent("task_update", task)
+	writeJSON(w, http.StatusOK, task)
 }
 
 func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {

@@ -181,10 +181,40 @@
     box-shadow: 0 10px 30px rgba(0,0,0,0.5);
   }
   .tab {
+    position: relative;
     background: none; border: none; color: var(--muted); padding: 8px 4px;
     border-radius: 16px; font-size: 11px; font-weight: 600; cursor: pointer;
     display: flex; flex-direction: column; align-items: center; gap: 3px;
   }
+  .tab-badge {
+    position: absolute; top: 4px; right: 16px; min-width: 16px; height: 16px;
+    padding: 0 4px; border-radius: 999px; background: var(--accent); color: #fff;
+    font-size: 10px; font-weight: 700; display: none; align-items: center; justify-content: center;
+  }
+  .tab-badge.show { display: inline-flex; }
+  .task-panel {
+    background: var(--glass); border: 0.5px solid var(--border);
+    border-radius: 18px; padding: 12px 14px; margin-bottom: 14px;
+    backdrop-filter: blur(20px);
+  }
+  .task-panel-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 10px;
+  }
+  .task-item {
+    padding: 10px 0; border-top: 0.5px solid var(--border);
+  }
+  .task-item:first-of-type { border-top: none; padding-top: 2px; }
+  .task-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .prog-track {
+    width: 100%; height: 5px; border-radius: 99px; margin-top: 8px;
+    background: rgba(255,255,255,0.12); overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), #ff6b81);
+    transition: width .25s ease;
+  }
+  .prog-fill.done { background: var(--green); }
   .tab.active { background: rgba(255,255,255,0.12); color: #fff; }
   .tab span.ico { font-size: 18px; line-height: 1; }
 
@@ -309,7 +339,7 @@
 
 <nav class="tabbar">
   <button class="tab active" data-tab="library" onclick="switchTab('library')"><span class="ico">🎵</span>曲库</button>
-  <button class="tab" data-tab="online" onclick="switchTab('online')"><span class="ico">☁️</span>在线</button>
+  <button class="tab" data-tab="online" onclick="switchTab('online')"><span class="ico">☁️</span>在线<span id="onlineBadge" class="tab-badge">0</span></button>
   <button class="tab" data-tab="queue" onclick="switchTab('queue')"><span class="ico">📋</span>已点</button>
   <button class="tab" data-tab="remote" onclick="switchTab('remote')"><span class="ico">🎛️</span>遥控</button>
 </nav>
@@ -536,22 +566,64 @@ async function downloadOnline(idx) {
 async function loadTasks() {
   try {
     const data = await api('/api/tasks');
-    tasks = (data.items || []).filter(t => t.status === 'queued' || t.status === 'running');
+    tasks = (data.items || []).slice(0, 12);
     renderTasks();
   } catch {}
 }
 
+async function cancelTask(id) {
+  try {
+    await api('/api/tasks/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
+    toast('已取消任务');
+    loadTasks();
+  } catch (e) { toast(e.message); }
+}
+
 function renderTasks() {
+  const activeCount = tasks.filter(t => t.status === 'queued' || t.status === 'running').length;
+  const badge = document.getElementById('onlineBadge');
+  if (badge) {
+    badge.textContent = activeCount;
+    badge.classList.toggle('show', activeCount > 0);
+  }
+
   const el = document.getElementById('onlineTasks');
-  if (!tasks.length) { el.innerHTML = ''; return; }
-  el.innerHTML = tasks.map(t => `
-    <div class="song-card" style="margin-bottom:8px;">
-      <div class="meta">
-        <div class="title">${esc(t.title || t.type)}</div>
-        <div class="sub">${esc(t.message || t.status)} · ${t.progress}%</div>
+  const visible = tasks.filter(t => t.status !== 'cancelled').slice(0, 8);
+  if (!visible.length) { el.innerHTML = ''; return; }
+
+  el.innerHTML = `
+    <div class="task-panel">
+      <div class="task-panel-head">
+        <span>下载与 AI 伴奏队列（进行中 ${activeCount}）</span>
+        <button class="btn-ghost" style="padding:3px 9px;font-size:11px;" onclick="loadTasks()">刷新</button>
       </div>
+      ${visible.map(t => {
+        const running = t.status === 'queued' || t.status === 'running';
+        const done = t.status === 'completed';
+        const failed = t.status === 'failed';
+        const pct = done ? 100 : (t.progress || 0);
+        const typeLabel = t.type === 'separate' ? 'AI伴奏' : '下载';
+        return `
+          <div class="task-item">
+            <div class="task-row">
+              <div class="meta">
+                <div class="title" style="font-size:14px;">${esc(t.title || typeLabel)}</div>
+                <div class="sub">
+                  <span class="badge ${done ? 'ai' : ''}">${typeLabel}</span>
+                  <span style="${failed ? 'color:#ff6b81;' : ''}">${esc(t.message || t.status)}${running ? ` · ${pct}%` : ''}</span>
+                </div>
+              </div>
+              <div class="actions">
+                ${running ? `<button class="btn-ghost" style="color:#ff6b81;border-color:rgba(250,45,72,0.45);" onclick="cancelTask('${esc(t.id)}')">取消</button>` : ''}
+                ${(done && t.song_id) ? `<button class="btn-sm" onclick="addSong('${esc(t.song_id)}')">点歌</button>` : ''}
+              </div>
+            </div>
+            ${(running || done) ? `<div class="prog-track"><div class="prog-fill ${done ? 'done' : ''}" style="width:${pct}%"></div></div>` : ''}
+          </div>
+        `;
+      }).join('')}
     </div>
-  `).join('');
+  `;
 }
 
 async function topQueue(qid) { await api(`/api/room/queue/${qid}/top`, { method: 'POST' }); }
@@ -651,8 +723,10 @@ function connectWS() {
       } else if (msg.type === 'task_update') {
         const t = msg.data;
         tasks = tasks.filter(x => x.id !== t.id);
-        if (t.status === 'queued' || t.status === 'running') tasks.unshift(t);
-        else if (t.status === 'completed') toast(`完成：${t.title || t.type}`);
+        tasks.unshift(t);
+        tasks = tasks.slice(0, 12);
+        if (t.status === 'completed') toast(`完成：${t.title || t.type}`);
+        else if (t.status === 'failed') toast(`失败：${t.title || t.type}`);
         renderTasks();
       }
     } catch {}
@@ -765,6 +839,7 @@ function encodeWav16k(chunks, inRate) {
 }
 
 loadLocalSongs();
+loadTasks();
 connectWS();
 </script>
 </body>
