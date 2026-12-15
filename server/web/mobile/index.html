@@ -377,7 +377,7 @@ async function doOnlineSearch() {
     }
     list.innerHTML = data.items.map((item, idx) => `
       <div class="song-card">
-        ${item.thumbnail ? `<img class="cover" src="${esc(item.thumbnail)}" loading="lazy" />` : `<div class="cover">🎬</div>`}
+        ${item.thumbnail ? `<img class="cover" src="${esc(item.thumbnail)}" referrerpolicy="no-referrer" loading="lazy" />` : `<div class="cover">🎬</div>`}
         <div class="meta">
           <div class="title">${esc(item.title)}</div>
           <div class="sub">

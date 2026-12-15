@@ -66,6 +66,68 @@ def post_callback(payload: Dict[str, Any]) -> None:
         pass
 
 
+def parse_bili_duration(raw: Any) -> int:
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    s = str(raw or "").strip()
+    if not s:
+        return 0
+    parts = [int(p) for p in s.split(":") if p.isdigit()]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return int(s) if s.isdigit() else 0
+
+
+def strip_html_tags(s: str) -> str:
+    return re.sub(r"<[^>]+>", "", s or "").strip()
+
+
+def search_bilibili_api(query: str, limit: int = 12) -> List[Dict[str, Any]]:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Referer": "https://search.bilibili.com/",
+    }
+    with httpx.Client(headers=headers, timeout=12.0, follow_redirects=True) as client:
+        # Obtain buvid3 cookie from bilibili homepage to avoid 412 risk control
+        client.get("https://www.bilibili.com/")
+        resp = client.get(
+            "https://api.bilibili.com/x/web-interface/search/type",
+            params={
+                "search_type": "video",
+                "keyword": f"{query} KTV",
+                "page": 1,
+                "page_size": min(limit, 20),
+            },
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("code") != 0:
+            raise RuntimeError(f"bilibili api error: {payload.get('message')}")
+        results = (payload.get("data") or {}).get("result") or []
+        items: List[Dict[str, Any]] = []
+        for r in results[:limit]:
+            bvid = str(r.get("bvid") or "")
+            if not bvid:
+                continue
+            pic = str(r.get("pic") or "")
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            items.append(
+                {
+                    "id": bvid,
+                    "title": strip_html_tags(str(r.get("title") or "未知标题")),
+                    "uploader": str(r.get("author") or ""),
+                    "duration": parse_bili_duration(r.get("duration")),
+                    "thumbnail": pic,
+                    "url": f"https://www.bilibili.com/video/{bvid}",
+                    "source": "bilibili",
+                }
+            )
+        return items
+
+
 def normalize_search_entries(entries: List[Dict[str, Any]], source: str) -> List[Dict[str, Any]]:
     items = []
     for e in entries or []:
@@ -367,12 +429,23 @@ def search(
     limit: int = Query(12, ge=1, le=25),
     proxy: str = Query(""),
 ) -> Dict[str, Any]:
-    prefix = "ytsearch" if source == "youtube" else "bilisearch"
-    query_str = f"{prefix}{limit}:{q} KTV"
-    cmd = ["yt-dlp", "--dump-single-json", "--flat-playlist", "--no-warnings", query_str]
+    if source == "bilibili":
+        try:
+            items = search_bilibili_api(q, limit=limit)
+            if items:
+                return {"items": items}
+        except Exception:
+            pass
+        # Fallback to yt-dlp without --flat-playlist so titles/thumbnails populate
+        query_str = f"bilisearch{min(limit, 8)}:{q} KTV"
+        cmd = ["yt-dlp", "--dump-single-json", "--no-warnings", "--skip-download", query_str]
+    else:
+        query_str = f"ytsearch{limit}:{q} KTV"
+        cmd = ["yt-dlp", "--dump-single-json", "--flat-playlist", "--no-warnings", query_str]
+
     if proxy:
         cmd.extend(["--proxy", proxy])
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if res.returncode != 0:
         raise HTTPException(status_code=502, detail=res.stderr[-300:] or "yt-dlp search failed")
     data = json.loads(res.stdout or "{}")
