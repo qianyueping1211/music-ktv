@@ -76,6 +76,8 @@ data class RoomState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val audioMode: String = "original", // "original", "guide", "accompaniment"
+    val channelMode: String = "auto",   // "auto", "left", "right", "swap_track"
+    val pitchSemitones: Int = 0,        // -4 .. +4
     val vocalVolume: Float = 1.0f,
     val masterVolume: Float = 0.85f,
     val replayNonce: Long = 0L,
@@ -177,6 +179,8 @@ object JsonParsers {
             positionMs = obj.optLong("position_ms", 0L),
             durationMs = obj.optLong("duration_ms", 0L),
             audioMode = obj.optString("audio_mode", "original"),
+            channelMode = obj.optString("channel_mode", "auto"),
+            pitchSemitones = obj.optInt("pitch_semitones", 0),
             vocalVolume = obj.optDouble("vocal_volume", 1.0).toFloat(),
             masterVolume = obj.optDouble("master_volume", 0.85).toFloat(),
             replayNonce = obj.optLong("replay_nonce", 0L),

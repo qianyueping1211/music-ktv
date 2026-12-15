@@ -259,11 +259,13 @@ func (s *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Action       string  `json:"action"`
-		AudioMode    string  `json:"audio_mode"`
-		VocalVolume  float64 `json:"vocal_volume"`
-		MasterVolume float64 `json:"master_volume"`
-		PositionMs   int64   `json:"position_ms"`
+		Action         string  `json:"action"`
+		AudioMode      string  `json:"audio_mode"`
+		ChannelMode    string  `json:"channel_mode"`
+		PitchSemitones int     `json:"pitch_semitones"`
+		VocalVolume    float64 `json:"vocal_volume"`
+		MasterVolume   float64 `json:"master_volume"`
+		PositionMs     int64   `json:"position_ms"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -281,6 +283,10 @@ func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
 		state = s.room.Seek(body.PositionMs)
 	case "audio_mode":
 		state = s.room.SetAudioMode(body.AudioMode)
+	case "channel_mode":
+		state = s.room.SetChannelMode(body.ChannelMode)
+	case "pitch":
+		state = s.room.SetPitch(body.PitchSemitones)
 	case "vocal_volume":
 		state = s.room.SetVocalVolume(body.VocalVolume)
 	case "master_volume":
@@ -618,13 +624,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var msg struct {
-			Type        string  `json:"type"`
-			PositionMs  int64   `json:"position_ms"`
-			DurationMs  int64   `json:"duration_ms"`
-			IsPlaying   bool    `json:"is_playing"`
-			Action      string  `json:"action"`
-			AudioMode   string  `json:"audio_mode"`
-			VocalVolume float64 `json:"vocal_volume"`
+			Type           string  `json:"type"`
+			PositionMs     int64   `json:"position_ms"`
+			DurationMs     int64   `json:"duration_ms"`
+			IsPlaying      bool    `json:"is_playing"`
+			Action         string  `json:"action"`
+			AudioMode      string  `json:"audio_mode"`
+			ChannelMode    string  `json:"channel_mode"`
+			PitchSemitones int     `json:"pitch_semitones"`
+			VocalVolume    float64 `json:"vocal_volume"`
 		}
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			continue
@@ -644,6 +652,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				s.room.TogglePlay()
 			case "audio_mode":
 				s.room.SetAudioMode(msg.AudioMode)
+			case "channel_mode":
+				s.room.SetChannelMode(msg.ChannelMode)
+			case "pitch":
+				s.room.SetPitch(msg.PitchSemitones)
 			case "vocal_volume":
 				s.room.SetVocalVolume(msg.VocalVolume)
 			}

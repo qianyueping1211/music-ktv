@@ -35,8 +35,10 @@ type RoomState struct {
 	IsPlaying    bool        `json:"is_playing"`
 	PositionMs   int64       `json:"position_ms"`
 	DurationMs   int64       `json:"duration_ms"`
-	AudioMode    string      `json:"audio_mode"`   // "original", "guide", "accompaniment"
-	VocalVolume  float64     `json:"vocal_volume"` // 0.0 - 1.0
+	AudioMode      string      `json:"audio_mode"`      // "original", "guide", "accompaniment"
+	ChannelMode    string      `json:"channel_mode"`    // "auto", "left", "right", "swap_track"
+	PitchSemitones int         `json:"pitch_semitones"` // -4 .. +4
+	VocalVolume    float64     `json:"vocal_volume"`    // 0.0 - 1.0
 	MasterVolume float64     `json:"master_volume"`
 	TVConnected  bool        `json:"tv_connected"`
 	ReplayNonce  int64       `json:"replay_nonce"`

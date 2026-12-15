@@ -157,11 +157,19 @@ class ServerClient(private val scope: CoroutineScope) {
         ws?.send(JSONObject().put("type", "tv_ended").toString())
     }
 
-    fun sendControl(action: String, audioMode: String? = null, vocalVolume: Float? = null) {
+    fun sendControl(
+        action: String,
+        audioMode: String? = null,
+        channelMode: String? = null,
+        pitchSemitones: Int? = null,
+        vocalVolume: Float? = null
+    ) {
         val payload = JSONObject().apply {
             put("type", "control")
             put("action", action)
             if (audioMode != null) put("audio_mode", audioMode)
+            if (channelMode != null) put("channel_mode", channelMode)
+            if (pitchSemitones != null) put("pitch_semitones", pitchSemitones)
             if (vocalVolume != null) put("vocal_volume", vocalVolume.toDouble())
         }
         ws?.send(payload.toString())

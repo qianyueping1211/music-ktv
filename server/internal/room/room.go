@@ -33,11 +33,13 @@ type Manager struct {
 func NewManager() *Manager {
 	return &Manager{
 		state: model.RoomState{
-			Queue:        make([]model.QueueItem, 0),
-			AudioMode:    "original",
-			VocalVolume:  1.0,
-			MasterVolume: 0.85,
-			UpdatedAt:    time.Now().UnixMilli(),
+			Queue:          make([]model.QueueItem, 0),
+			AudioMode:      "original",
+			ChannelMode:    "auto",
+			PitchSemitones: 0,
+			VocalVolume:    1.0,
+			MasterVolume:   0.85,
+			UpdatedAt:      time.Now().UnixMilli(),
 		},
 		history:    make([]model.QueueItem, 0),
 		preMuteVol: 0.85,
@@ -440,6 +442,37 @@ func (m *Manager) SetVocalVolume(vol float64) model.RoomState {
 	return snap
 }
 
+func (m *Manager) SetPitch(semitones int) model.RoomState {
+	m.mu.Lock()
+	if semitones < -4 {
+		semitones = -4
+	}
+	if semitones > 4 {
+		semitones = 4
+	}
+	m.state.PitchSemitones = semitones
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SetChannelMode(mode string) model.RoomState {
+	m.mu.Lock()
+	switch mode {
+	case "left", "right", "swap_track":
+		m.state.ChannelMode = mode
+	default:
+		m.state.ChannelMode = "auto"
+	}
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
 func (m *Manager) SetMasterVolume(vol float64) model.RoomState {
 	m.mu.Lock()
 	if vol < 0 {
@@ -497,6 +530,8 @@ func (m *Manager) RefreshSongMetadata(song model.Song) {
 }
 
 func (m *Manager) applyDefaultAudioModeLocked(song *model.Song) {
+	m.state.PitchSemitones = 0
+	m.state.ChannelMode = "auto"
 	if song.HasStems || song.DualTrackMV {
 		// Keep user's preferred mode across songs
 		return

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private val voiceRecorder = VoiceRecorder()
 
     private val showControlsState = mutableStateOf(false)
+    private val controlActivityNonce = mutableLongStateOf(0L)
     private val showQrState = mutableStateOf(true)
     private val serverUrlState = mutableStateOf("")
     private val isListeningState = mutableStateOf(false)
@@ -89,9 +90,17 @@ class MainActivity : ComponentActivity() {
         serverUrlState.value = prefs.getString("server_url", null) ?: "http://192.168.3.11:28080"
 
         client = ServerClient(lifecycleScope)
-        engine = KtvPlayerEngine(this) {
-            client.sendEnded()
-        }
+        engine = KtvPlayerEngine(
+            context = this,
+            onEnded = { client.sendEnded() },
+            onError = { errMsg ->
+                client.showVoiceBanner("播放异常：$errMsg，即将自动切歌")
+                lifecycleScope.launch {
+                    delay(2200)
+                    client.sendEnded()
+                }
+            }
+        )
 
         if (serverUrlState.value.isNotBlank()) {
             client.connect(serverUrlState.value)
@@ -106,7 +115,16 @@ class MainActivity : ComponentActivity() {
             val libraryVersion by client.libraryVersion.collectAsState()
             val isListening by isListeningState
             var showControls by showControlsState
+            val activityNonce by controlActivityNonce
             var showQr by showQrState
+
+            // Auto-hide Apple TV bottom glass control dock after 10s of inactivity
+            LaunchedEffect(showControls, activityNonce) {
+                if (showControls) {
+                    delay(10_000)
+                    showControls = false
+                }
+            }
             var browsingSongs by browsingSongsState
 
             var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -185,15 +203,34 @@ class MainActivity : ComponentActivity() {
                     loadedHasStems = cur.song.hasStems
                     engine.loadSong(serverUrl, cur.song, roomState.isPlaying)
                     if (keepPos > 0L) engine.seekTo(keepPos)
-                    engine.applyAudioMix(roomState.audioMode, roomState.vocalVolume, roomState.masterVolume)
+                    engine.applyAudioMix(
+                        roomState.audioMode,
+                        roomState.channelMode,
+                        roomState.pitchSemitones,
+                        roomState.vocalVolume,
+                        roomState.masterVolume
+                    )
                     lyrics = if (cur.song.mediaType == "audio") client.fetchLyrics(cur.song.id) else emptyList()
                 }
             }
 
             // Sync play/pause & audio mix
-            LaunchedEffect(roomState.isPlaying, roomState.audioMode, roomState.vocalVolume, roomState.masterVolume) {
+            LaunchedEffect(
+                roomState.isPlaying,
+                roomState.audioMode,
+                roomState.channelMode,
+                roomState.pitchSemitones,
+                roomState.vocalVolume,
+                roomState.masterVolume
+            ) {
                 engine.setPlaying(roomState.isPlaying)
-                engine.applyAudioMix(roomState.audioMode, roomState.vocalVolume, roomState.masterVolume)
+                engine.applyAudioMix(
+                    roomState.audioMode,
+                    roomState.channelMode,
+                    roomState.pitchSemitones,
+                    roomState.vocalVolume,
+                    roomState.masterVolume
+                )
             }
 
             // Sync replay & seek commands
@@ -389,6 +426,19 @@ class MainActivity : ComponentActivity() {
                             }
                             client.sendControl("audio_mode", audioMode = next)
                         },
+                        onCycleChannelMode = {
+                            val next = when (roomState.channelMode) {
+                                "auto" -> "left"
+                                "left" -> "right"
+                                "right" -> "swap_track"
+                                else -> "auto"
+                            }
+                            client.sendControl("channel_mode", channelMode = next)
+                        },
+                        onStepPitch = { delta ->
+                            val next = (roomState.pitchSemitones + delta).coerceIn(-4, 4)
+                            client.sendControl("pitch", pitchSemitones = next)
+                        },
                         onToggleQr = { showQr = !showQr },
                         onChangeServer = openSetup
                     )
@@ -398,6 +448,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (showControlsState.value) {
+            controlActivityNonce.longValue = System.currentTimeMillis()
+        }
         if (serverUrlState.value.isNotBlank() &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {

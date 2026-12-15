@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -14,11 +16,13 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.musicktv.tv.model.Song
 import kotlin.math.abs
+import kotlin.math.pow
 
 @OptIn(UnstableApi::class)
 class KtvPlayerEngine(
     context: Context,
-    private val onEnded: () -> Unit
+    private val onEnded: () -> Unit,
+    private val onError: (String) -> Unit = {}
 ) {
     private val vocalCanceller = VocalCancelAudioProcessor()
 
@@ -40,34 +44,56 @@ class KtvPlayerEngine(
 
     private var usingDualAudioStems = false
     private var currentSongId: String? = null
-    private var desiredTrack = 0
-    private var currentSongIsDualMv = false
+    private var currentSongIsVideo = false
+    private var detectedMultiAudioTracks = false
+    private var audioMode: String = "original"
+    private var channelMode: String = "auto"
+    private var pitchSemitones: Int = 0
     private var masterVolume: Float = 0.85f
     private var vocalVolume: Float = 1.0f
 
     init {
         primaryPlayer.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
-                if (currentSongIsDualMv) selectVideoAudioTrack(desiredTrack)
+                val audioCount = countAudioTracks(tracks)
+                detectedMultiAudioTracks = currentSongIsVideo && audioCount >= 2
+                if (detectedMultiAudioTracks) {
+                    applyVideoTrackSelection()
+                }
+                applyAudioProcessorState()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && usingDualAudioStems) {
+                    vocalPlayer.seekTo(primaryPlayer.currentPosition)
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded()
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                onError(error.localizedMessage ?: "媒体解码失败 (${error.errorCodeName})")
             }
         })
     }
 
     fun loadSong(baseUrl: String, song: Song, playWhenReady: Boolean) {
         currentSongId = song.id
-        currentSongIsDualMv = song.mediaType == "video" && song.dualTrackMv
+        currentSongIsVideo = song.mediaType == "video"
+        detectedMultiAudioTracks = currentSongIsVideo && song.dualTrackMv
         usingDualAudioStems = song.mediaType == "audio" && song.hasStems
 
         primaryPlayer.stop()
         vocalPlayer.stop()
         primaryPlayer.clearMediaItems()
         vocalPlayer.clearMediaItems()
+
+        // Clear any leftover audio track override from the previous video
+        primaryPlayer.trackSelectionParameters = primaryPlayer.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .build()
 
         if (usingDualAudioStems) {
             primaryPlayer.setMediaItem(MediaItem.fromUri("$baseUrl/api/media/${song.id}/instrumental"))
@@ -81,11 +107,14 @@ class KtvPlayerEngine(
             primaryPlayer.prepare()
             primaryPlayer.playWhenReady = playWhenReady
         }
-        applyVolumes()
+        applyPitch()
+        applyAudioProcessorState()
     }
 
     fun clear() {
         currentSongId = null
+        currentSongIsVideo = false
+        detectedMultiAudioTracks = false
         usingDualAudioStems = false
         primaryPlayer.stop()
         vocalPlayer.stop()
@@ -108,28 +137,59 @@ class KtvPlayerEngine(
         }
     }
 
-    fun applyAudioMix(audioMode: String, vocalVol: Float, masterVol: Float) {
+    fun applyAudioMix(
+        audioMode: String,
+        channelMode: String,
+        pitchSemitones: Int,
+        vocalVol: Float,
+        masterVol: Float
+    ) {
+        this.audioMode = audioMode
+        this.channelMode = channelMode
+        this.pitchSemitones = pitchSemitones.coerceIn(-4, 4)
         this.vocalVolume = vocalVol.coerceIn(0f, 1f)
         this.masterVolume = masterVol.coerceIn(0f, 1f)
-        applyVolumes()
 
-        if (currentSongIsDualMv) {
-            desiredTrack = if (audioMode == "accompaniment") 1 else 0
-            selectVideoAudioTrack(desiredTrack)
+        applyPitch()
+        applyAudioProcessorState()
+        if (detectedMultiAudioTracks) {
+            applyVideoTrackSelection()
         }
     }
 
-    private fun applyVolumes() {
+    private fun applyPitch() {
+        val ratio = 2.0.pow(pitchSemitones.toDouble() / 12.0).toFloat()
+        val params = PlaybackParameters(1.0f, ratio)
+        primaryPlayer.playbackParameters = params
+        if (usingDualAudioStems) {
+            vocalPlayer.playbackParameters = params
+        }
+    }
+
+    private fun applyAudioProcessorState() {
         primaryPlayer.volume = masterVolume
+        vocalCanceller.channelMode = if (channelMode == "left" || channelMode == "right") channelMode else "auto"
+
         if (usingDualAudioStems) {
             vocalCanceller.vocalMix = 1.0f
             vocalPlayer.volume = masterVolume * vocalVolume
-        } else if (!currentSongIsDualMv) {
-            // Instant real-time vocal reduction fallback for unseparated MP3s
-            vocalCanceller.vocalMix = vocalVolume
-        } else {
+        } else if (detectedMultiAudioTracks) {
             vocalCanceller.vocalMix = 1.0f
+        } else {
+            // Instant real-time vocal reduction fallback for unseparated MP3s / single-track MVs
+            vocalCanceller.vocalMix = vocalVolume
         }
+    }
+
+    private fun applyVideoTrackSelection() {
+        val wantAccomp = audioMode == "accompaniment"
+        val swapped = channelMode == "swap_track"
+        val desiredIndex = if (wantAccomp xor swapped) 1 else 0
+        selectVideoAudioTrack(desiredIndex)
+    }
+
+    private fun countAudioTracks(tracks: Tracks): Int {
+        return tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
     }
 
     private fun selectVideoAudioTrack(trackIndex: Int) {
@@ -148,7 +208,7 @@ class KtvPlayerEngine(
     fun syncVocalDrift() {
         if (!usingDualAudioStems) return
         val diff = abs(primaryPlayer.currentPosition - vocalPlayer.currentPosition)
-        if (diff > 45L && primaryPlayer.isPlaying) {
+        if (diff > 35L && primaryPlayer.isPlaying) {
             vocalPlayer.seekTo(primaryPlayer.currentPosition)
         }
     }

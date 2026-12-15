@@ -283,6 +283,8 @@ fun KtvPlayerScreen(
     onReplay: () -> Unit,
     onNext: () -> Unit,
     onCycleAudioMode: () -> Unit,
+    onCycleChannelMode: () -> Unit,
+    onStepPitch: (Int) -> Unit,
     onToggleQr: () -> Unit,
     onChangeServer: () -> Unit
 ) {
@@ -408,57 +410,83 @@ fun KtvPlayerScreen(
                 .padding(bottom = 26.dp)
         ) {
             val modeText = when (roomState.audioMode) {
-                "accompaniment" -> "模式：纯伴奏"
-                "guide" -> "模式：轻声导唱"
-                else -> "模式：原唱"
+                "accompaniment" -> "纯伴奏"
+                "guide" -> "导唱"
+                else -> "原唱"
+            }
+            val chText = when (roomState.channelMode) {
+                "left" -> "左声道"
+                "right" -> "右声道"
+                "swap_track" -> "反相轨"
+                else -> "声道:自动"
+            }
+            val pitchText = when {
+                roomState.pitchSemitones > 0 -> "调:+${roomState.pitchSemitones}"
+                roomState.pitchSemitones < 0 -> "调:${roomState.pitchSemitones}"
+                else -> "原调"
             }
             AppleGlassCard(cornerRadius = 999.dp, fillColor = Color(0xCC181822)) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AppleTvFocusButton(
                         text = "🎵 选歌",
                         accent = true,
                         onClick = onBrowseSongs,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
                         text = if (roomState.isPlaying) "暂停" else "播放",
                         onClick = onTogglePlay,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
                         text = "重唱",
                         onClick = onReplay,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
                         text = "切歌",
                         onClick = onNext,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
                         text = modeText,
                         onClick = onCycleAudioMode,
-                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
-                        text = if (isListening) "⏹ 结束" else "🎙️ 语音",
+                        text = chText,
+                        onClick = onCycleChannelMode,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = "♭",
+                        onClick = { onStepPitch(-1) },
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 10.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = pitchText,
+                        onClick = { onStepPitch(-roomState.pitchSemitones) },
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 10.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = "♯",
+                        onClick = { onStepPitch(1) },
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 10.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = if (isListening) "⏹" else "🎙️",
                         accent = isListening,
                         onClick = onVoiceClick,
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     )
                     AppleTvFocusButton(
-                        text = if (showQr) "隐藏码" else "显示码",
+                        text = if (showQr) "隐码" else "显码",
                         onClick = onToggleQr,
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
-                    )
-                    AppleTvFocusButton(
-                        text = "换 NAS",
-                        onClick = onChangeServer,
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     )
                 }
             }

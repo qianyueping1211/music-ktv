@@ -326,6 +326,20 @@
         <input id="masterSlider" type="range" min="0" max="100" value="85" oninput="onMasterSlider(this.value)" />
       </div>
     </div>
+    <div class="card">
+      <h3>升降调 & 声道（兼容老片源）</h3>
+      <div class="ctrl-grid" style="margin-bottom:10px;">
+        <button class="ctrl-btn" onclick="stepPitch(-1)"><span>♭</span>降调</button>
+        <button class="ctrl-btn" id="pitchLabel" onclick="setPitch(0)"><span>♮</span>原调 0</button>
+        <button class="ctrl-btn" onclick="stepPitch(1)"><span>♯</span>升调</button>
+      </div>
+      <div class="ctrl-grid" style="grid-template-columns:repeat(4,1fr);">
+        <button class="ctrl-btn" id="chAuto" onclick="setChannelMode('auto')" style="padding:10px 4px;font-size:12px;">自动</button>
+        <button class="ctrl-btn" id="chLeft" onclick="setChannelMode('left')" style="padding:10px 4px;font-size:12px;">左声道</button>
+        <button class="ctrl-btn" id="chRight" onclick="setChannelMode('right')" style="padding:10px 4px;font-size:12px;">右声道</button>
+        <button class="ctrl-btn" id="chSwap" onclick="setChannelMode('swap_track')" style="padding:10px 4px;font-size:12px;">反相轨</button>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -650,6 +664,9 @@ async function control(action, extra = {}) {
   catch (e) { toast(e.message); }
 }
 function setAudioMode(mode) { control('audio_mode', { audio_mode: mode }); }
+function setPitch(semi) { control('pitch', { pitch_semitones: Math.max(-4, Math.min(4, semi)) }); }
+function stepPitch(delta) { setPitch((roomState.pitch_semitones || 0) + delta); }
+function setChannelMode(mode) { control('channel_mode', { channel_mode: mode }); }
 function cycleAudioMode() {
   const order = ['original', 'guide', 'accompaniment'];
   const next = order[(order.indexOf(roomState.audio_mode) + 1) % order.length];
@@ -699,6 +716,15 @@ function renderRoom() {
   const mPct = Math.round((roomState.master_volume ?? 0.85) * 100);
   document.getElementById('masterSlider').value = mPct;
   document.getElementById('masterVal').textContent = mPct + '%';
+
+  const pitch = roomState.pitch_semitones || 0;
+  const pEl = document.getElementById('pitchLabel');
+  if (pEl) pEl.innerHTML = `<span>♮</span>${pitch === 0 ? '原调 0' : (pitch > 0 ? '升 ' + pitch : '降 ' + Math.abs(pitch))}`;
+  const ch = roomState.channel_mode || 'auto';
+  document.getElementById('chAuto')?.classList.toggle('selected', ch === 'auto');
+  document.getElementById('chLeft')?.classList.toggle('selected', ch === 'left');
+  document.getElementById('chRight')?.classList.toggle('selected', ch === 'right');
+  document.getElementById('chSwap')?.classList.toggle('selected', ch === 'swap_track');
 
   const q = roomState.queue || [];
   document.getElementById('queueCount').textContent = `已点 ${q.length} 首`;
