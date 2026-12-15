@@ -38,34 +38,63 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Compute version metadata
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="0.0.0-${GITHUB_SHA::7}"
+            TAG="dev-${GITHUB_SHA::7}"
+          fi
+          CODE=$((10000 + GITHUB_RUN_NUMBER))
+          echo "name=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
       - name: Build Signed Release APK
         if: steps.sign.outputs.signed == 'true'
         working-directory: android-tv
         env:
+          ANDROID_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          ANDROID_VERSION_CODE: ${{ steps.ver.outputs.code }}
           ANDROID_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/music-ktv-tv.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk"
 
       - name: Build Installable Debug APK (no keystore secret needed)
         if: steps.sign.outputs.signed != 'true'
         working-directory: android-tv
+        env:
+          ANDROID_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          ANDROID_VERSION_CODE: ${{ steps.ver.outputs.code }}
         run: |
           gradle assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/music-ktv-tv.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Generate SHA-256 checksum
+        run: |
+          cd "$RUNNER_TEMP"
+          sha256sum "music-ktv-tv-${{ steps.ver.outputs.tag }}.apk" > "music-ktv-tv-${{ steps.ver.outputs.tag }}.apk.sha256"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: music-ktv-tv-apk
-          path: ${{ runner.temp }}/music-ktv-tv.apk
+          path: |
+            ${{ runner.temp }}/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk
+            ${{ runner.temp }}/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk.sha256
 
       - name: Publish GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ runner.temp }}/music-ktv-tv.apk
+          files: |
+            ${{ runner.temp }}/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk
+            ${{ runner.temp }}/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk.sha256
           generate_release_notes: true
