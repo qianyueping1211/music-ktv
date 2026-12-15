@@ -8,6 +8,7 @@ data class Song(
     val title: String,
     val artist: String,
     val album: String,
+    val initials: String = "",
     val mediaType: String, // "audio" or "video"
     val durationMs: Long,
     val hasCover: Boolean,
@@ -56,6 +57,7 @@ object JsonParsers {
         title = obj.optString("title", "未知歌曲"),
         artist = obj.optString("artist", ""),
         album = obj.optString("album", ""),
+        initials = obj.optString("initials", ""),
         mediaType = obj.optString("media_type", "audio"),
         durationMs = obj.optLong("duration_ms", 0L),
         hasCover = obj.optBoolean("has_cover", false),

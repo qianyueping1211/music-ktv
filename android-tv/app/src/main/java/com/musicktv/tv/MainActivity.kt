@@ -20,11 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.LrcLine
+import com.musicktv.tv.model.Song
 import com.musicktv.tv.net.ServerClient
 import com.musicktv.tv.player.KtvPlayerEngine
 import com.musicktv.tv.ui.ConnectScreen
 import com.musicktv.tv.ui.IdleScreen
 import com.musicktv.tv.ui.KtvPlayerScreen
+import com.musicktv.tv.ui.TvBrowseScreen
 import com.musicktv.tv.voice.VoiceRecorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -38,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private val showQrState = mutableStateOf(true)
     private val serverUrlState = mutableStateOf("")
     private val isListeningState = mutableStateOf(false)
+    private val browsingSongsState = mutableStateOf(false)
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -99,6 +102,18 @@ class MainActivity : ComponentActivity() {
             val isListening by isListeningState
             var showControls by showControlsState
             var showQr by showQrState
+            var browsingSongs by browsingSongsState
+
+            var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+            var loadingSongs by remember { mutableStateOf(false) }
+
+            LaunchedEffect(serverUrl, browsingSongs) {
+                if (serverUrl.isNotBlank() && (browsingSongs || librarySongs.isEmpty())) {
+                    loadingSongs = true
+                    librarySongs = client.fetchSongs()
+                    loadingSongs = false
+                }
+            }
 
             LaunchedEffect(voiceBanner) {
                 if (!voiceBanner.isNullOrBlank()) {
@@ -211,12 +226,51 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                browsingSongs -> {
+                    TvBrowseScreen(
+                        serverUrl = serverUrl,
+                        songs = librarySongs,
+                        loading = loadingSongs,
+                        roomState = roomState,
+                        isListening = isListening,
+                        voiceBanner = voiceBanner,
+                        onRefresh = {
+                            lifecycleScope.launch {
+                                loadingSongs = true
+                                librarySongs = client.fetchSongs()
+                                loadingSongs = false
+                            }
+                        },
+                        onPickSong = { song ->
+                            lifecycleScope.launch {
+                                val wasIdle = roomState.current == null
+                                val ok = client.addToQueue(song.id)
+                                if (ok) {
+                                    client.showVoiceBanner(if (wasIdle) "开始演唱：${song.title}" else "已加入点歌单：${song.title}")
+                                    if (wasIdle) {
+                                        browsingSongs = false
+                                    }
+                                }
+                            }
+                        },
+                        onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
+                        onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
+                        onVoiceClick = { triggerVoiceCapture() },
+                        onBackToPlayer = { browsingSongs = false },
+                        onChangeServer = {
+                            browsingSongs = false
+                            openSetup()
+                        }
+                    )
+                }
+
                 roomState.current == null -> {
                     IdleScreen(
                         serverUrl = serverUrl,
                         connected = connected,
                         isListening = isListening,
                         voiceBanner = voiceBanner,
+                        onBrowseSongs = { browsingSongs = true },
                         onVoiceClick = { triggerVoiceCapture() },
                         onChangeServer = openSetup
                     )
@@ -234,6 +288,10 @@ class MainActivity : ComponentActivity() {
                         showQr = showQr,
                         isListening = isListening,
                         voiceBanner = voiceBanner,
+                        onBrowseSongs = {
+                            showControls = false
+                            browsingSongs = true
+                        },
                         onVoiceClick = { triggerVoiceCapture() },
                         onTogglePlay = { client.sendControl("toggle_play") },
                         onReplay = { client.sendControl("replay") },
@@ -255,11 +313,18 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (browsingSongsState.value && keyCode == KeyEvent.KEYCODE_BACK) {
+            browsingSongsState.value = false
+            return true
+        }
         if (serverUrlState.value.isNotBlank() &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {
             triggerVoiceCapture()
             return true
+        }
+        if (browsingSongsState.value) {
+            return super.onKeyDown(keyCode, event)
         }
         val hasSong = client.roomState.value.current != null && serverUrlState.value.isNotBlank()
         if (hasSong) {

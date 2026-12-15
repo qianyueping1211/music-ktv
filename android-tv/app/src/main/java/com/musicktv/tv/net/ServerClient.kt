@@ -4,6 +4,8 @@ import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.JsonParsers
 import com.musicktv.tv.model.LrcLine
 import com.musicktv.tv.model.RoomState
+import com.musicktv.tv.model.Song
+import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -158,6 +160,59 @@ class ServerClient(private val scope: CoroutineScope) {
             }
         } catch (e: Exception) {
             "语音请求失败：${e.message}"
+        }
+    }
+
+    suspend fun fetchSongs(query: String = "", limit: Int = 150): List<Song> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList()
+        try {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val req = Request.Builder().url("$baseUrl/api/songs?limit=$limit&q=$encoded").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val body = resp.body?.string() ?: return@withContext emptyList()
+                val arr = JSONObject(body).optJSONArray("items") ?: return@withContext emptyList()
+                val list = mutableListOf<Song>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { list.add(JsonParsers.parseSong(it)) }
+                }
+                list
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun addToQueue(songId: String, playNow: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext false
+        try {
+            val payload = JSONObject().apply {
+                put("song_id", songId)
+                put("added_by", "电视遥控器")
+                put("play_now", playNow)
+            }
+            val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/room/queue").post(body).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun topQueueItem(queueId: String) = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext
+        runCatching {
+            val empty = "".toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/room/queue/$queueId/top").post(empty).build()
+            http.newCall(req).execute().close()
+        }
+    }
+
+    suspend fun removeQueueItem(queueId: String) = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext
+        runCatching {
+            val req = Request.Builder().url("$baseUrl/api/room/queue/$queueId").delete().build()
+            http.newCall(req).execute().close()
         }
     }
 

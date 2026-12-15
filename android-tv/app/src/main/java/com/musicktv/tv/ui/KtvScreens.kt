@@ -170,6 +170,7 @@ fun IdleScreen(
     connected: Boolean,
     isListening: Boolean,
     voiceBanner: String?,
+    onBrowseSongs: () -> Unit,
     onVoiceClick: () -> Unit,
     onChangeServer: () -> Unit
 ) {
@@ -211,12 +212,17 @@ fun IdleScreen(
                 Spacer(modifier = Modifier.height(34.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     AppleTvFocusButton(
-                        text = if (isListening) "⏹ 结束聆听" else "🎙️ 语音点歌",
+                        text = "🎵 电视选歌",
                         accent = true,
+                        onClick = onBrowseSongs
+                    )
+                    AppleTvFocusButton(
+                        text = if (isListening) "⏹ 结束聆听" else "🎙️ 语音点歌",
+                        accent = isListening,
                         onClick = onVoiceClick
                     )
                     AppleTvFocusButton(
-                        text = "切换 NAS 服务器",
+                        text = "切换 NAS",
                         onClick = onChangeServer
                     )
                 }
@@ -271,6 +277,7 @@ fun KtvPlayerScreen(
     showQr: Boolean,
     isListening: Boolean,
     voiceBanner: String?,
+    onBrowseSongs: () -> Unit,
     onVoiceClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onReplay: () -> Unit,
@@ -412,10 +419,15 @@ fun KtvPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AppleTvFocusButton(
-                        text = if (roomState.isPlaying) "暂停" else "播放",
+                        text = "🎵 选歌",
                         accent = true,
+                        onClick = onBrowseSongs,
+                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+                    )
+                    AppleTvFocusButton(
+                        text = if (roomState.isPlaying) "暂停" else "播放",
                         onClick = onTogglePlay,
-                        padding = PaddingValues(horizontal = 20.dp, vertical = 11.dp)
+                        padding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
                     )
                     AppleTvFocusButton(
                         text = "重唱",
