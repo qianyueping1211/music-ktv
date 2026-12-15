@@ -2,6 +2,8 @@
 
 面向 **NAS (Docker) + 创维 Android TV (原生 APK) + 手机扫码点歌 (H5)** 的家庭自用 KTV 系统，采用 **Apple TV / Apple Music Sing** 风格毛玻璃大屏设计。
 
+[i歌霸接入、NAS 曲库更新和接口说明](deploy/IGEBA.md)
+
 ## 核心特性
 
 - **本地 MP3 秒变 KTV（Apple Music Sing 风格）**：自动扫描 NAS 本地 MP3/FLAC，提取封面与拼音首字母索引，自动通过 LRCLIB 补全同步歌词；TV 端呈现高斯模糊动态封面背景 + 超大号滚动高亮歌词。

@@ -1,0 +1,7 @@
+services:
+  music-ktv-server:
+    build: ../server
+    image: music-ktv-server:igeba-local
+  music-ktv-worker:
+    build: ../worker
+    image: music-ktv-worker:igeba-local

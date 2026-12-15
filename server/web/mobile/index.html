@@ -272,6 +272,7 @@
   <section id="view-online" class="view">
     <div class="segmented">
       <button id="srcBili" class="active" onclick="setOnlineSource('bilibili')">B站 (免广告拉流)</button>
+      <button id="srcIgeba" onclick="setOnlineSource('igeba')">i歌霸</button>
       <button id="srcYT" onclick="setOnlineSource('youtube')">YouTube</button>
     </div>
     <div class="search-wrap">
@@ -281,7 +282,7 @@
     </div>
     <div id="onlineTasks" style="margin-bottom:12px;"></div>
     <div id="onlineList" class="song-list">
-      <div class="empty">输入歌名搜索 B站 或 YouTube，点击下载会自动入库并分离伴奏</div>
+      <div class="empty">选择歌源，输入歌名或歌手搜索</div>
     </div>
   </section>
 
@@ -485,11 +486,20 @@ async function openChart(num, pkgType, name) {
         <div class="actions">
           ${s.local_song_id
             ? `<button class="btn-sm" onclick="addSong('${s.local_song_id}')">点歌</button>`
-            : `<button class="btn-ghost" onclick="jumpOnlineSearch('${esc((s.artist ? s.artist + ' ' : '') + s.title)}')">在线找</button>`}
+            : `<button class="btn-sm" onclick="orderIgeba('${/^[0-9]{1,16}$/.test(s.number) ? s.number : ''}')">i歌霸点唱</button><button class="btn-ghost" onclick="jumpOnlineSearch('${esc((s.artist ? s.artist + ' ' : '') + s.title)}')">在线找</button>`}
         </div>
       </div>
     `).join('');
   } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+async function orderIgeba(number) {
+  if (!number) return toast('曲库编号无效');
+  try {
+    await api('/api/online/download', {method:'POST', body:JSON.stringify({source:'igeba',url:'igeba:'+number,auto_queue:true})});
+    toast('已提交，下载后自动点唱');
+    switchTab('online');
+  } catch(e) { toast(e.message); }
 }
 
 function jumpOnlineSearch(q) {
@@ -514,6 +524,9 @@ async function separateSong(id) {
 
 function setOnlineSource(src) {
   onlineSource = src;
+  document.getElementById('srcIgeba').classList.toggle('active', src === 'igeba');
+  document.getElementById('onlineList').textContent = '';
+  window._onlineItems = [];
   document.getElementById('srcBili').classList.toggle('active', src === 'bilibili');
   document.getElementById('srcYT').classList.toggle('active', src === 'youtube');
 }
@@ -522,9 +535,11 @@ async function doOnlineSearch() {
   const q = document.getElementById('onlineSearch').value.trim();
   if (!q) return;
   const list = document.getElementById('onlineList');
-  list.innerHTML = '<div class="empty">正在搜索 ' + (onlineSource === 'bilibili' ? 'B站' : 'YouTube') + '...</div>';
+  list.innerHTML = '<div class="empty">正在搜索 ' + (onlineSource === 'igeba' ? 'i歌霸离线曲库' : onlineSource === 'bilibili' ? 'B站' : 'YouTube') + '...</div>';
   try {
+    const source = onlineSource;
     const data = await api(`/api/online/search?source=${onlineSource}&q=${encodeURIComponent(q)}`);
+    if (source !== onlineSource) return;
     if (!data.items || data.items.length === 0) {
       list.innerHTML = '<div class="empty">未找到相关结果</div>';
       return;
@@ -540,7 +555,7 @@ async function doOnlineSearch() {
           </div>
         </div>
         <div class="actions">
-          <button class="btn-sm" onclick="downloadOnline(${idx})">下载入库</button>
+          <button class="btn-sm" onclick="downloadOnline(${idx})">${item.source === 'igeba' ? '下载并点唱' : '下载入库'}</button>
         </div>
       </div>
     `).join('');
@@ -556,7 +571,7 @@ async function downloadOnline(idx) {
   try {
     await api('/api/online/download', {
       method: 'POST',
-      body: JSON.stringify({ url: item.url, title: item.title, artist: item.uploader, source: item.source })
+      body: JSON.stringify({ url: item.url, title: item.title, artist: item.uploader, source: item.source, auto_queue: item.source === 'igeba' })
     });
     toast('已加入下载队列');
     loadTasks();

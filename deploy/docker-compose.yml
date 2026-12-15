@@ -36,6 +36,9 @@ services:
       - SERVER_URL=http://music-ktv-server:8080
       - DOWNLOADS_DIR=/data/downloads
       - CACHE_DIR=/data/cache
+      - IGEBA_ACCOUNT=${IGEBA_ACCOUNT:-}
+      - IGEBA_PASSWORD=${IGEBA_PASSWORD:-}
+      - IGEBA_ALLOW_HTTP=${IGEBA_ALLOW_HTTP:-0}
       - DEMUCS_MODEL=htdemucs
       - OMP_NUM_THREADS=4
       - MKL_NUM_THREADS=4

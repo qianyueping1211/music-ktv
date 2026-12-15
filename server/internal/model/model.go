@@ -65,7 +65,7 @@ type OnlineResult struct {
 	Duration  int64  `json:"duration"` // seconds
 	Thumbnail string `json:"thumbnail"`
 	URL       string `json:"url"`
-	Source    string `json:"source"` // "bilibili" or "youtube"
+	Source    string `json:"source"` // "bilibili", "youtube" or "igeba"
 }
 
 type Settings struct {

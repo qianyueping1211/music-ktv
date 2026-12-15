@@ -198,7 +198,9 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 
 	source := defaultSource
 	lowerBase := strings.ToLower(base)
-	if strings.Contains(lowerBase, "[bilibili]") {
+	if strings.Contains(lowerBase, "[igeba]") {
+		source = "igeba"
+	} else if strings.Contains(lowerBase, "[bilibili]") {
 		source = "bilibili"
 	} else if strings.Contains(lowerBase, "[youtube]") {
 		source = "youtube"
@@ -245,7 +247,7 @@ func ParseFilename(base string) (title, artist string) {
 
 func cleanDisplayTitle(s string) string {
 	replacer := strings.NewReplacer(
-		"[dual]", "", "[DUAL]", "",
+		"[igeba]", "", "[dual]", "", "[DUAL]", "",
 		"[bilibili]", "", "[BILIBILI]", "",
 		"[youtube]", "", "[YOUTUBE]", "",
 	)

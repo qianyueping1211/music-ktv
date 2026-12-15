@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
+
+from . import igeba
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
@@ -274,6 +276,56 @@ def mux_dual_track_video(video_path: Path, instrumental_path: Path) -> Path:
     return dual_path
 
 
+def process_igeba(req: DownloadJobRequest) -> None:
+    previous = -1
+
+    def report(value, message="正在下载 i歌霸 MV", status="running", **fields):
+        nonlocal previous
+        if value == previous and status == "running":
+            return
+        previous = value
+        post_callback(dict(job_id=req.job_id, type="download", title=req.title, source="igeba",
+                           status=status, progress=value, message=message, **fields))
+
+    try:
+        if not re.fullmatch(r"igeba:[0-9]{1,16}", req.url):
+            raise igeba.IgebaError("无效的 i歌霸编号")
+        number = req.url.split(":")[1]
+        folder = DOWNLOADS_DIR / "igeba" / number
+        folder.mkdir(parents=True, exist_ok=True)
+        base = sanitize_filename(f"{req.artist} - {req.title}" if req.artist else req.title, 54)
+        single = folder / f"{base} [igeba].mkv"
+        dual = folder / f"{base} [igeba] [dual].mkv"
+        target = dual if dual.is_file() else single
+        if not target.is_file():
+            report(0, "正在解析 i歌霸歌曲")
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                part = Path(tmp) / "media.part"
+                igeba.download(number, part, lambda: is_cancelled(req.job_id), report)
+                probe = run_cancellable(req.job_id, [
+                    "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", "matroska",
+                    "-show_entries", "stream=codec_type", "-of", "json", str(part)
+                ])
+                if probe.returncode:
+                    raise igeba.IgebaError("无法读取 MKV")
+                tracks = [s.get("codec_type") for s in json.loads(probe.stdout)["streams"]]
+                if "video" not in tracks or "audio" not in tracks:
+                    raise igeba.IgebaError("MV 缺少视频或音频轨")
+                target = dual if tracks.count("audio") >= 2 else single
+                if not is_cancelled(req.job_id):
+                    part.replace(target)
+        if is_cancelled(req.job_id):
+            raise igeba.IgebaError("已取消")
+        report(100, "i歌霸 MV 已入库", "completed", song_id=song_id_from_path(str(target)),
+               dual_track_mv=target == dual, has_stems=False)
+    except Exception as exc:
+        # Transport exceptions may contain temporary signed URLs.
+        if is_cancelled(req.job_id):
+            report(0, "已取消", "cancelled")
+        else:
+            report(0, str(exc) if isinstance(exc, igeba.IgebaError) else "i歌霸下载失败，请检查网络、存储与媒体格式", "failed")
+
+
 def process_download_job(req: DownloadJobRequest) -> None:
     if is_cancelled(req.job_id):
         post_callback(
@@ -287,6 +339,10 @@ def process_download_job(req: DownloadJobRequest) -> None:
                 "source": req.source,
             }
         )
+        return
+
+    if req.source == "igeba":
+        process_igeba(req)
         return
 
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)

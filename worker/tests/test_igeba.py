@@ -1,0 +1,76 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs
+
+import httpx
+
+from app import igeba, main
+
+
+class IgebaTest(unittest.TestCase):
+    def transfer(self, folder, exclusive=False, denied=False, truncated=False):
+        content = bytes.fromhex("1a45dfa3") + b"x" * 200
+        calls = []
+
+        def serve(request):
+            if request.method == "POST":
+                form = parse_qs(request.content.decode())
+                cmd = form["CMD"][0]
+                params = json.loads(form["PARAMS"][0])
+                calls.append(cmd)
+                if cmd == "DO_LOGIN":
+                    return httpx.Response(200, json={"Code": 1, "UserInfo": {"UserId": 42}},
+                                          headers={"Set-Cookie": "sid=test; Path=/"})
+                self.assertIn("sid=test", request.headers["Cookie"])
+                self.assertEqual(params["UserId"], 42)
+                if cmd == "NOTIFY_MYORDER":
+                    self.assertEqual(params["Orders"], "001")
+                    return httpx.Response(200, json={})
+                self.assertEqual(params["SongNumber"], "001")
+                return httpx.Response(200, json={
+                    "Rights": {"Code": 9 if denied else 1},
+                    "FileUrl": "" if len(calls) == 2 else "https://example.org/test"
+                })
+            self.assertNotIn("cookie", request.headers)
+            start, end = map(int, request.headers["Range"][6:].split("-"))
+            end -= int(exclusive)
+            body = content[start:end+1]
+            return httpx.Response(206, headers={"Content-Range": f"bytes {start}-{end}/{len(content)}"},
+                                  content=body[:-1] if truncated else body)
+
+        client = httpx.Client
+        target = Path(folder) / "test.part"
+        with patch.dict("os.environ", IGEBA_ACCOUNT="fake", IGEBA_PASSWORD="fake"), \
+                patch.object(igeba, "check_media"), \
+                patch.object(httpx, "Client", side_effect=lambda **kw: client(transport=httpx.MockTransport(serve))):
+            igeba.download("001", target, lambda: False, lambda pct: None)
+        self.assertEqual(target.read_bytes(), content)
+        self.assertEqual(calls, ["DO_LOGIN", "GET_SONGADDR", "NOTIFY_MYORDER", "GET_SONGADDR"])
+
+    def test_ranges_and_rights(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.transfer(folder)
+            self.transfer(folder, exclusive=True)
+            with self.assertRaises(igeba.IgebaError):
+                self.transfer(folder, denied=True)
+            with self.assertRaises(igeba.IgebaError):
+                self.transfer(folder, truncated=True)
+
+    def test_job_and_cache(self):
+        req = main.DownloadJobRequest(job_id="test", url="igeba:001", source="igeba", title="晴天")
+        with tempfile.TemporaryDirectory() as folder, patch.object(main, "DOWNLOADS_DIR", Path(folder)), \
+                patch.object(main, "post_callback") as callback, \
+                patch.object(igeba, "download", side_effect=lambda n,p,c,r: p.write_bytes(b"test")) as download, \
+                patch.object(main, "run_cancellable") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stdout = json.dumps({"streams": [{"codec_type": t} for t in ["video","audio","audio"]]})
+            for _ in range(2):
+                main.process_download_job(req)
+                result = callback.call_args.args[0]
+                self.assertEqual(result["status"], "completed")
+                self.assertTrue(result["dual_track_mv"])
+            download.assert_called_once()
+            self.assertEqual(len(list(Path(folder).rglob("*.mkv"))), 1)

@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -39,12 +40,17 @@ class KtvPlayerEngine(
 
     private var usingDualAudioStems = false
     private var currentSongId: String? = null
+    private var desiredTrack = 0
     private var currentSongIsDualMv = false
     private var masterVolume: Float = 0.85f
     private var vocalVolume: Float = 1.0f
 
     init {
         primaryPlayer.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (currentSongIsDualMv) selectVideoAudioTrack(desiredTrack)
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded()
@@ -108,7 +114,8 @@ class KtvPlayerEngine(
         applyVolumes()
 
         if (currentSongIsDualMv) {
-            selectVideoAudioTrack(if (audioMode == "accompaniment") 1 else 0)
+            desiredTrack = if (audioMode == "accompaniment") 1 else 0
+            selectVideoAudioTrack(desiredTrack)
         }
     }
 
@@ -127,11 +134,13 @@ class KtvPlayerEngine(
 
     private fun selectVideoAudioTrack(trackIndex: Int) {
         val groups = primaryPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        if (groups.size <= 1) return
-        val target = groups.getOrNull(trackIndex) ?: groups.first()
+        val tracks = groups.flatMap { group -> (0 until group.length).map { group to it } }
+        if (tracks.size <= 1) return
+        val (target, index) = tracks.getOrNull(trackIndex) ?: return
+        if (target.isTrackSelected(index)) return
         val params = primaryPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .addOverride(TrackSelectionOverride(target.mediaTrackGroup, 0))
+            .addOverride(TrackSelectionOverride(target.mediaTrackGroup, index))
             .build()
         primaryPlayer.trackSelectionParameters = params
     }

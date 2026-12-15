@@ -26,16 +26,16 @@ import (
 )
 
 type Server struct {
-	store      *db.Store
-	catalog    *catalog.Service
-	scanner    *scanner.Scanner
-	lyrics     *lyrics.Service
-	room       *room.Manager
-	worker     *workerclient.Client
-	cacheDir   string
-	upgrader   websocket.Upgrader
-	autoQMu    sync.Mutex
-	autoQueue  map[string]bool
+	store     *db.Store
+	catalog   *catalog.Service
+	scanner   *scanner.Scanner
+	lyrics    *lyrics.Service
+	room      *room.Manager
+	worker    *workerclient.Client
+	cacheDir  string
+	upgrader  websocket.Upgrader
+	autoQMu   sync.Mutex
+	autoQueue map[string]bool
 }
 
 func New(store *db.Store, cat *catalog.Service, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
@@ -299,6 +299,15 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := r.URL.Query().Get("source")
+	if source == "igeba" {
+		items, err := s.catalog.Igeba(q, false)
+		if err != nil {
+			writeErr(w, 503, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": items})
+		return
+	}
 	if source != "youtube" {
 		source = "bilibili"
 	}
@@ -329,6 +338,14 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, _ := s.store.GetSettings()
+	if body.Source == "igeba" {
+		items, err := s.catalog.Igeba(strings.TrimPrefix(body.URL, "igeba:"), true)
+		if err != nil || len(items) != 1 || items[0].URL != body.URL {
+			writeErr(w, 400, "曲库中找不到该 i歌霸编号")
+			return
+		}
+		body.Title, body.Artist = items[0].Title, items[0].Uploader
+	}
 	autoSep := cfg.AutoSeparate
 	if body.AutoSeparate != nil {
 		autoSep = *body.AutoSeparate
@@ -370,6 +387,9 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		Proxy:        proxy,
 	})
 	if err != nil {
+		s.autoQMu.Lock()
+		delete(s.autoQueue, jobID)
+		s.autoQMu.Unlock()
 		task.Status = "failed"
 		task.Message = err.Error()
 		_ = s.store.UpsertTask(task)
@@ -496,6 +516,11 @@ func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.UpsertTask(task)
 	s.room.BroadcastEvent("task_update", task)
 
+	if body.Status == "failed" || body.Status == "cancelled" {
+		s.autoQMu.Lock()
+		delete(s.autoQueue, body.JobID)
+		s.autoQMu.Unlock()
+	}
 	if body.Status == "completed" {
 		if body.Type == "separate" && body.SongID != "" {
 			_ = s.store.SetSongStems(body.SongID, body.HasStems, body.DualTrackMV)
@@ -514,7 +539,11 @@ func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
 				_, _ = s.scanner.ScanAll()
 				if shouldQueue && songID != "" {
 					if song, err := s.store.GetSong(songID); err == nil && song != nil {
-						s.room.AddSong(*song, "电视云端下载", false)
+						addedBy := "电视云端下载"
+						if body.Source == "igeba" {
+							addedBy = "i歌霸点唱"
+						}
+						s.room.AddSong(*song, addedBy, false)
 					}
 				}
 				s.room.BroadcastEvent("library_updated", map[string]any{"ts": time.Now().UnixMilli()})

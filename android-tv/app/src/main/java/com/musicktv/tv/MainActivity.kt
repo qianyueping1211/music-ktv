@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
-                        onSearchOnline = { q -> client.searchOnline(q, "bilibili") },
+                        onSearchOnline = { q, source -> client.searchOnline(q, source) },
                         onDownloadOnline = { item ->
                             lifecycleScope.launch {
                                 val ok = client.startOnlineDownload(item.url, item.title, item.uploader, item.source, autoQueue = true)
@@ -311,8 +311,14 @@ class MainActivity : ComponentActivity() {
                                 client.refreshTasks()
                             }
                         },
-                        onDownloadChartSong = { cs ->
+                        onDownloadChartSong = { cs, useIgeba ->
                             lifecycleScope.launch {
+                                if (useIgeba) {
+                                    val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
+                                    client.showVoiceBanner(if (ok) "i歌霸下载后自动点唱" else "提交失败，请检查曲库")
+                                    client.refreshTasks()
+                                    return@launch
+                                }
                                 val q = listOf(cs.artist, cs.title).filter { it.isNotBlank() }.joinToString(" ")
                                 client.showVoiceBanner("正在为「${cs.title}」匹配 B站 KTV 源...")
                                 val found = client.searchOnline(q, "bilibili")

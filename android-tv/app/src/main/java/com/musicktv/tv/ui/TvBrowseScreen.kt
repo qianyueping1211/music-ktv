@@ -80,9 +80,9 @@ fun TvBrowseScreen(
     onPickSong: (Song) -> Unit,
     onPickSongId: (String, String) -> Unit,
     onLoadPlaylistSongs: suspend (String, Int) -> List<CatalogPlaylistSong>,
-    onSearchOnline: suspend (String) -> List<OnlineResult>,
+    onSearchOnline: suspend (String, String) -> List<OnlineResult>,
     onDownloadOnline: (OnlineResult) -> Unit,
-    onDownloadChartSong: (CatalogPlaylistSong) -> Unit,
+    onDownloadChartSong: (CatalogPlaylistSong, Boolean) -> Unit,
     onCancelTask: (String) -> Unit,
     onTopQueue: (String) -> Unit,
     onRemoveQueue: (String) -> Unit,
@@ -99,6 +99,7 @@ fun TvBrowseScreen(
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
 
+    var useIgeba by remember { mutableStateOf(false) }
     var onlineQuery by remember { mutableStateOf("") }
     var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
     var searchingOnline by remember { mutableStateOf(false) }
@@ -411,8 +412,13 @@ fun TvBrowseScreen(
                                                 )
                                             } else {
                                                 AppleTvFocusButton(
-                                                    text = "☁️ 下载并点唱",
-                                                    onClick = { onDownloadChartSong(cs) },
+                                                    text = "i歌霸点唱",
+                                                    onClick = { onDownloadChartSong(cs, true) },
+                                                    padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                                )
+                                                AppleTvFocusButton(
+                                                    text = "B站点唱",
+                                                    onClick = { onDownloadChartSong(cs, false) },
                                                     padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                                                 )
                                             }
@@ -436,7 +442,7 @@ fun TvBrowseScreen(
                                 value = onlineQuery,
                                 onValueChange = { onlineQuery = it },
                                 singleLine = true,
-                                placeholder = { Text("输入想唱的歌名搜 B站 KTV（无广告拉流入库）", color = AppleTvColors.TextSecondary) },
+                                placeholder = { Text("输入歌名或歌手", color = AppleTvColors.TextSecondary) },
                                 modifier = Modifier.weight(1f),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedTextColor = Color.White,
@@ -446,13 +452,18 @@ fun TvBrowseScreen(
                                 )
                             )
                             AppleTvFocusButton(
-                                text = if (searchingOnline) "搜索中..." else "搜索 B站",
+                                text = if (useIgeba) "歌源 · i歌霸" else "歌源 · B站",
+                                onClick = { if (!searchingOnline) { useIgeba = !useIgeba; onlineResults = emptyList() } },
+                                padding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
+                            )
+                            AppleTvFocusButton(
+                                text = if (searchingOnline) "搜索中..." else "搜索",
                                 accent = true,
                                 onClick = {
                                     if (onlineQuery.isNotBlank()) {
                                         searchingOnline = true
                                         scope.launch {
-                                            onlineResults = onSearchOnline(onlineQuery)
+                                            onlineResults = onSearchOnline(onlineQuery, if (useIgeba) "igeba" else "bilibili")
                                             searchingOnline = false
                                         }
                                     }
@@ -523,7 +534,7 @@ fun TvBrowseScreen(
                         if (onlineResults.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = if (searchingOnline) "正在搜索 B站 KTV 曲库..." else "输入歌名搜索，或在「榜单」页直接点击「☁️ 下载并点唱」",
+                                    text = if (searchingOnline) "正在搜索曲库..." else "输入歌名搜索，或在「榜单」页直接点击「点唱」",
                                     color = AppleTvColors.TextSecondary,
                                     fontSize = 19.sp
                                 )
