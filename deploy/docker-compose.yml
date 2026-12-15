@@ -17,10 +17,10 @@ services:
       - DB_PATH=/data/db/music-ktv.db
       - WORKER_URL=http://music-ktv-worker:8090
     volumes:
-      - /vol1/1000/Music:/data/music:ro       # 改成你 NAS 存放本地 MP3 的目录（只读挂载更安全）
-      - ./data/downloads:/data/downloads      # 在线下载入库目录
-      - ./data/cache:/data/cache              # 歌词 / 封面 / AI 伴奏轨缓存
-      - ./data/db:/data/db                    # SQLite 数据库
+      - /vol3/1000/Media/link/音乐:/data/music:ro                 # 本地歌曲目录（只读挂载）
+      - /vol1/1000/Docker/music-ktv/data/downloads:/data/downloads # 在线下载入库目录
+      - /vol1/1000/Docker/music-ktv/data/cache:/data/cache         # 歌词 / 封面 / AI 伴奏轨缓存
+      - /vol1/1000/Docker/music-ktv/data/db:/data/db               # SQLite 数据库
     depends_on:
       - music-ktv-worker
 
@@ -40,7 +40,7 @@ services:
     devices:
       - /dev/dri:/dev/dri                     # 映射 Intel UHD 核显供 FFmpeg VAAPI 按需加速
     volumes:
-      - /vol1/1000/Music:/data/music:ro       # 与 server 路径保持一致，供读取本地 MP3 拆伴奏
-      - ./data/downloads:/data/downloads
-      - ./data/cache:/data/cache
-      - ./data/models:/root/.cache/torch      # 持久化 Demucs 模型，避免重建容器重复下载
+      - /vol3/1000/Media/link/音乐:/data/music:ro                 # 与 server 路径保持一致，供读取本地 MP3 拆伴奏
+      - /vol1/1000/Docker/music-ktv/data/downloads:/data/downloads
+      - /vol1/1000/Docker/music-ktv/data/cache:/data/cache
+      - /vol1/1000/Docker/music-ktv/data/models:/root/.cache/torch # 持久化 Demucs 模型，避免重建容器重复下载
