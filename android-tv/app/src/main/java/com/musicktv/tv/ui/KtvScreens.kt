@@ -63,7 +63,7 @@ fun ConnectScreen(
     onConnect: (String) -> Unit
 ) {
     var manualInput by remember(initialUrl) {
-        mutableStateOf(initialUrl.ifBlank { "http://192.168.1.100:8080" })
+        mutableStateOf(initialUrl.ifBlank { "http://192.168.3.11:28080" })
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

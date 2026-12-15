@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val prefs = getSharedPreferences("music_ktv_prefs", Context.MODE_PRIVATE)
-        serverUrlState.value = prefs.getString("server_url", "") ?: ""
+        serverUrlState.value = prefs.getString("server_url", null) ?: "http://192.168.3.11:28080"
 
         client = ServerClient(lifecycleScope)
         engine = KtvPlayerEngine(this) {
@@ -197,7 +197,8 @@ class MainActivity : ComponentActivity() {
             }
 
             val connectTo: (String) -> Unit = { url ->
-                val clean = url.trim().trimEnd('/')
+                val raw = url.trim().trimEnd('/')
+                val clean = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
                 prefs.edit().putString("server_url", clean).apply()
                 serverUrlState.value = clean
                 client.connect(clean)
