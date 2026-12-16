@@ -9,6 +9,7 @@ data class Song(
     val artist: String,
     val album: String,
     val initials: String = "",
+    val pinyin: String = "",
     val language: String = "",
     val mediaType: String, // "audio" or "video"
     val durationMs: Long,
@@ -107,6 +108,7 @@ object JsonParsers {
         artist = obj.optString("artist", ""),
         album = obj.optString("album", ""),
         initials = obj.optString("initials", ""),
+        pinyin = obj.optString("pinyin", ""),
         language = obj.optString("language", ""),
         mediaType = obj.optString("media_type", "audio"),
         durationMs = obj.optLong("duration_ms", 0L),

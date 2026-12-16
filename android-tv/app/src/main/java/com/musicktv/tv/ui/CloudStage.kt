@@ -51,7 +51,7 @@ private fun Choice(modifier: Modifier, selected: Boolean = false, onClick: () ->
 
 @Composable
 internal fun CloudStage(
-    source: String, query: String, results: List<OnlineResult>, searching: Boolean, searched: Boolean,
+    global: Boolean, source: String, query: String, results: List<OnlineResult>, searching: Boolean, searched: Boolean,
     charts: List<CatalogPlaylist>, index: Int, songs: List<CatalogPlaylistSong>, loading: Boolean,
     singers: List<SingerItem>, tasks: List<TaskItem>, playing: Boolean,
     onText: (String) -> Unit, onSource: (String) -> Unit, onSearch: (String) -> Unit,
@@ -64,14 +64,14 @@ internal fun CloudStage(
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("云端点歌", modifier = Modifier.weight(1f), color = Color.White,
+            Text(if (global) "在线匹配" else "在线搜歌", modifier = Modifier.weight(1f), color = Color.White,
                 fontSize = 26.sp, fontWeight = FontWeight.Bold)
             listOf("igeba" to "i歌霸", "bilibili" to "B 站").forEach { (id, name) ->
                 AppleTvFocusButton(if (source == id) "✓  $name" else name, { if (id != source) onSource(id) },
                     accent = source == id, padding = PaddingValues(16.dp, 7.dp))
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!global) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField(value = query, onValueChange = onText, modifier = Modifier.weight(1f),
                 singleLine = true, shape = RoundedCornerShape(16.dp),
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = Color.White) },
@@ -89,7 +89,7 @@ internal fun CloudStage(
             if (query.isNotEmpty()) AppleTvFocusButton("清空", { onText("") }, padding = PaddingValues(12.dp,10.dp))
             AppleTvFocusButton("搜索", { onSearch(query) }, accent = true, padding = PaddingValues(21.dp,12.dp))
         }
-        if (!searched && !searching && charts.isNotEmpty()) {
+        if (!global && !searched && !searching && charts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 charts.forEachIndexed { i, chart ->
                     val (a,b) = palette[i % palette.size]

@@ -7,6 +7,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,10 +95,15 @@ private fun Tile(modifier: Modifier, colors: List<Color>, click: () -> Unit, con
 internal fun KaraokeHome(
     currentTitle: String?, previewTitle: String?, preparing: Boolean, queueCount: Int, onPlayer: () -> Unit,
     serverUrl: String, connected: Boolean, isListening: Boolean, voiceBanner: String?,
-    songs: Int, singers: Int, charts: Int, onOpen: (String) -> Unit,
+    searchText: String, onText: (String) -> Unit, videoCount: Int, audioCount: Int,
+    singers: Int, charts: Int, onOpen: (String) -> Unit,
     onVoiceClick: () -> Unit, onChangeServer: () -> Unit
 ) {
     val first = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
+    val interaction = remember { MutableInteractionSource() }
+    val editing by interaction.collectIsFocusedAsState()
+    val submit = { if (searchText.isBlank()) searchFocus.requestFocus() else onOpen("search") }
     val qr = remember(serverUrl) { generateQrBitmap("$serverUrl/m/", 432) }
     LaunchedEffect(Unit) { first.requestFocus() }
     Box(Modifier.fillMaxSize()) {
@@ -102,7 +112,25 @@ internal fun KaraokeHome(
             verticalArrangement = Arrangement.spacedBy(17.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RoomMark()
-                Spacer(Modifier.weight(1f))
+                BasicTextField(
+                    value = searchText, onValueChange = onText, singleLine = true,
+                    interactionSource = interaction, textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    modifier = Modifier.weight(1f).padding(horizontal = 16.dp).focusRequester(searchFocus)
+                        .background(Color.White.copy(.10f), RoundedCornerShape(24.dp))
+                        .border(2.dp, if (editing) Color.White else Color.Transparent, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    decorationBox = { field ->
+                        Box {
+                            if (searchText.isEmpty()) Text("搜歌名、歌手或拼音", color = Color(0xFFCDCBD6), fontSize = 16.sp, maxLines = 1)
+                            field()
+                        }
+                    }
+                )
+                AppleTvFocusButton("搜索", { submit() }, accent = true, modifier = Modifier.padding(end = 12.dp),
+                    padding = PaddingValues(16.dp, 8.dp))
                 AppleTvFocusButton("已点歌单 · $queueCount", { onOpen("queue") },
                     modifier = Modifier.padding(end = 12.dp), padding = PaddingValues(15.dp, 8.dp))
                 Text(if (connected) "已连接" else "正在连接…", color = if (connected) Color(0xFF80F3C6) else Color.White,
@@ -121,7 +149,7 @@ internal fun KaraokeHome(
                             currentTitle != null -> "回到舞台  ·  $currentTitle"
                             preparing -> "正在准备曲目…"
                             previewTitle != null -> "确认开唱  ·  $previewTitle"
-                            else -> "去云端选一首歌  ›"
+                            else -> "去榜单选一首歌  ›"
                         }, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -136,17 +164,17 @@ internal fun KaraokeHome(
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val titles = listOf("歌手点歌", "精选榜单", "本地曲库", "云端点歌", "语音点歌")
-                val subtitles = listOf("$singers 位歌手", "$charts 个歌单", "$songs 首歌曲", "歌名或歌手", "说出想唱的歌")
+                val titles = listOf("本地曲库", "在线榜单", "本地音频", "歌手点歌", "语音点歌")
+                val subtitles = listOf("$videoCount 首 MV", "$charts 个榜单", "$audioCount 首歌曲", "$singers 位歌手", "说出想唱的歌")
                 val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFFE63770,0xFF149C93)
                 titles.forEachIndexed { index, title ->
                     val tone = Color(tones[index])
                     Tile(Modifier.weight(1f).fillMaxHeight(), listOf(tone.copy(alpha = .58f), Color(0xFF171622)), {
                         when (index) {
-                            0 -> onOpen("singers")
+                            0 -> onOpen("library")
                             1 -> onOpen("charts")
-                            2 -> onOpen("library")
-                            3 -> onOpen("online")
+                            2 -> onOpen("audio")
+                            3 -> onOpen("singers")
                             else -> onVoiceClick()
                         }
                     }) {
@@ -154,13 +182,13 @@ internal fun KaraokeHome(
                             val u = size.width / 10
                             val ink = Color.White.copy(.75f)
                             when (index) {
-                                0 -> {
+                                3 -> {
                                     drawCircle(ink, 2.25f*u, Offset(5*u,3*u))
                                     drawArc(ink, 180f, 180f, true, Offset(u,6*u), Size(8*u,7*u))
                                 }
-                                3 -> {
-                                    drawCircle(ink, 3*u, Offset(4*u,4*u), style = Stroke(u))
-                                    drawLine(ink, Offset(6.2f*u,6.2f*u),Offset(9*u,9*u),u,StrokeCap.Round)
+                                0 -> {
+                                    drawRoundRect(ink, Offset(u,2*u), Size(8*u,6*u), androidx.compose.ui.geometry.CornerRadius(u), style = Stroke(.8f*u))
+                                    drawPath(Path().apply { moveTo(4*u,3.4f*u); lineTo(6.8f*u,5*u); lineTo(4*u,6.6f*u); close() }, ink)
                                 }
                                 2 -> {
                                     drawCircle(ink,4*u,style = Stroke(1.3f*u))

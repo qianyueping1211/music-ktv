@@ -79,6 +79,7 @@ import com.musicktv.tv.model.TaskItem
 @Composable
 fun TvBrowseScreen(
     initialTab: String,
+    initialQuery: String,
     serverUrl: String,
     songs: List<Song>,
     singers: List<SingerItem>,
@@ -103,8 +104,19 @@ fun TvBrowseScreen(
     onHome: () -> Unit,
     onChangeServer: () -> Unit
 ) {
-    var activeTab by remember { mutableStateOf(initialTab) } // "library", "singers", "charts", "online", "queue"
-
+    val global = initialTab == "search"
+    val startTab = if (global) "library" else initialTab
+    var activeTab by remember { mutableStateOf(startTab) }
+    val mediaTabs = listOf("library" to "本地曲库", "charts" to "在线榜单", "audio" to "本地音频")
+    val localMatches = remember(songs, initialQuery) {
+        val words = initialQuery.trim().split(Regex("\s+"))
+        if (!global) songs else songs.filter { song ->
+            words.all { word -> song.title.contains(word, true) || song.artist.contains(word, true) ||
+                song.initials.contains(word, true) || song.pinyin.contains(word, true) }
+        }
+    }
+    val videos = remember(localMatches) { localMatches.filter { it.mediaType == "video" } }
+    val audio = remember(localMatches) { localMatches.filter { it.mediaType == "audio" } }
     val singerGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val chartGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var selectedLetter by remember { mutableStateOf("全部") }
@@ -115,7 +127,7 @@ fun TvBrowseScreen(
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
 
-    var onlineQuery by remember { mutableStateOf("") }
+    var onlineQuery by remember { mutableStateOf(initialQuery) }
     var onlineSource by remember { mutableStateOf("igeba") }
     var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
     var searchingOnline by remember { mutableStateOf(false) }
@@ -143,14 +155,20 @@ fun TvBrowseScreen(
         onlineResults = emptyList()
         searched = false
     }
+    BackHandler(activeTab == "online" && onlineQuery.isEmpty() && !searched) {
+        activeTab = "charts"
+        tabFocus.getValue("charts").requestFocus()
+    }
     val activeTaskCount = remember(tasks) { tasks.count { it.status == "queued" || it.status == "running" } }
     val mobileUrl = "$serverUrl/m/"
     val sidebarQr = remember(mobileUrl) { generateQrBitmap(mobileUrl, 180) }
-    var searchRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var searchRequest by remember {
+        mutableStateOf<Pair<String, String>?>(if (global) onlineSource to initialQuery else null)
+    }
 
     val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
     val tabFocus = remember {
-        listOf("library", "singers", "charts", "online", "queue").associateWith { FocusRequester() }
+        listOf("library", "singers", "charts", "audio", "queue").associateWith { FocusRequester() }
     }
     var sidebarFocused by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<String?>(null) }
@@ -178,7 +196,7 @@ fun TvBrowseScreen(
         return Modifier.focusRequester(requester)
     }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { tabFocus.getValue(initialTab).requestFocus() }
+    LaunchedEffect(Unit) { tabFocus.getValue(startTab).requestFocus() }
     LaunchedEffect(searchRequest, onlineSource, onlineQuery) {
         val request = searchRequest
         if (request == null || request != (onlineSource to onlineQuery)) {
@@ -204,9 +222,27 @@ fun TvBrowseScreen(
     val letters = remember { listOf("全部") + ('A'..'Z').map { it.toString() } }
     val langs = remember { listOf("全部", "国语", "粤语", "英语") }
 
-    val filteredSongs = remember(activeTab, songs, selectedLetter, selectedLang, selectedArtistFilter, query) {
+    fun countLabel(id: String): String = when (id) {
+        "library" -> videos.size.toString()
+        "audio" -> audio.size.toString()
+        else -> if (!global) playlists.size.toString() else if (searched) onlineResults.size.toString() else "…"
+    }
+    fun switchTab(id: String) {
+        activeChart = null
+        selectedArtistFilter = null
+        selectedLetter = "全部"
+        selectedLang = "全部"
+        query = ""
+        activeTab = id
+    }
+    val filteredSongs = remember(activeTab, localMatches, selectedLetter, selectedLang, selectedArtistFilter, query) {
         val phrase = query.trim()
-        songs.filter { s ->
+        val candidates = when (activeTab) {
+            "library" -> videos
+            "audio" -> audio
+            else -> localMatches
+        }
+        candidates.filter { s ->
             val artistOk = activeTab != "singers" || selectedArtistFilter == null || s.artist.equals(selectedArtistFilter, ignoreCase = true)
             val langOk = selectedLang == "全部" || s.language.contains(selectedLang, ignoreCase = true)
             val letterOk = selectedLetter == "全部" ||
@@ -214,7 +250,7 @@ fun TvBrowseScreen(
                 s.title.startsWith(selectedLetter, ignoreCase = true) ||
                 s.artist.startsWith(selectedLetter, ignoreCase = true)
             artistOk && langOk && letterOk && (phrase.isEmpty() ||
-                s.title.contains(phrase, true) || s.artist.contains(phrase, true) || s.initials.contains(phrase, true))
+                s.title.contains(phrase, true) || s.artist.contains(phrase, true) || s.initials.contains(phrase, true) || s.pinyin.contains(phrase, true))
         }
     }
 
@@ -230,8 +266,7 @@ fun TvBrowseScreen(
                 .padding(24.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // ===== LEFT: Authentic tvOS 18 Frosted Glass Sidebar =====
-            AppleGlassCard(
+            if (!global) AppleGlassCard(
                 modifier = Modifier
                     .width(224.dp)
                     .fillMaxHeight(),
@@ -251,51 +286,32 @@ fun TvBrowseScreen(
                         RoomMark()
                         AppleTvSidebarItem(icon = Icons.Filled.Home, label = "首页", selected = false, onClick = onHome)
                         Spacer(Modifier.height(2.dp))
-                        AppleTvSidebarItem(
-                            icon = Icons.Filled.PlayArrow,
-                            label = "本地曲库",
-                            selected = !sidebarFocused && activeTab == "library",
-                            modifier = Modifier.focusRequester(tabFocus.getValue("library")),
-                            badge = if (songs.isNotEmpty()) "${songs.size}" else null,
-                            onClick = {
-                                selectedArtistFilter = null
-                                query = ""
-                                activeTab = "library"
-                            }
-                        )
-                        AppleTvSidebarItem(
-                            icon = Icons.Filled.Person,
-                            label = "歌手点歌",
+                        mediaTabs.forEach { (id, title) ->
+                            AppleTvSidebarItem(
+                                icon = when (id) {
+                                    "library" -> Icons.Filled.PlayArrow
+                                    "charts" -> Icons.Filled.Star
+                                    else -> Icons.Filled.Favorite
+                                },
+                                label = title,
+                                selected = !sidebarFocused && (activeTab == id || (id == "charts" && activeTab == "online")),
+                                modifier = Modifier.focusRequester(tabFocus.getValue(id)),
+                                badge = countLabel(id),
+                                onClick = { switchTab(id) }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (initialTab == "singers") AppleTvSidebarItem(
+                            icon = Icons.Filled.Person, label = "歌手点歌",
                             selected = !sidebarFocused && activeTab == "singers",
                             modifier = Modifier.focusRequester(tabFocus.getValue("singers")),
-                            badge = if (singers.isNotEmpty()) "${singers.size}" else null,
-                            onClick = { selectedArtistFilter = null; activeTab = "singers" }
+                            badge = singers.size.toString(), onClick = { switchTab("singers") }
                         )
                         AppleTvSidebarItem(
-                            icon = Icons.Filled.Star,
-                            label = "精选榜单",
-                            selected = !sidebarFocused && activeTab == "charts",
-                            modifier = Modifier.focusRequester(tabFocus.getValue("charts")),
-                            badge = if (playlists.isNotEmpty()) "${playlists.size}" else null,
-                            onClick = {
-                                activeChart = null
-                                activeTab = "charts"
-                            }
-                        )
-                        AppleTvSidebarItem(
-                            icon = Icons.Filled.Search,
-                            label = "云端点歌",
-                            selected = !sidebarFocused && activeTab == "online",
-                            modifier = Modifier.focusRequester(tabFocus.getValue("online")),
-                            onClick = { activeTab = "online" }
-                        )
-                        AppleTvSidebarItem(
-                            icon = Icons.Filled.List,
-                            label = "已点歌单",
+                            icon = Icons.Filled.List, label = "已点歌单",
                             selected = !sidebarFocused && activeTab == "queue",
                             modifier = Modifier.focusRequester(tabFocus.getValue("queue")),
-                            badge = total.takeIf { it > 0 }?.toString(),
-                            onClick = { activeTab = "queue" }
+                            badge = total.takeIf { it > 0 }?.toString(), onClick = { switchTab("queue") }
                         )
                     }
 
@@ -366,9 +382,22 @@ fun TvBrowseScreen(
                     .weight(1f)
                     .fillMaxHeight()
             ) {
-                // Hero Now-Singing Bar (jumps right back to fullscreen KTV stage)
+                if (global) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppleTvFocusButton("‹ 首页", onHome, padding = PaddingValues(14.dp, 9.dp))
+                        Text("搜索  ·  $initialQuery", Modifier.weight(1f), fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        mediaTabs.forEach { (id, title) ->
+                            AppleTvFocusButton("$title  ${countLabel(id)}", { switchTab(id) },
+                                modifier = Modifier.focusRequester(tabFocus.getValue(id)),
+                                accent = activeTab == id, padding = PaddingValues(16.dp, 10.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
                 val curSong = roomState.current?.song
-                if (curSong != null) {
+                if (curSong != null && !global) {
                     val nextTitle = roomState.queue.firstOrNull()?.song?.title
                     AppleGlassCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -421,62 +450,69 @@ fun TvBrowseScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                when (if (activeTab == "singers" && selectedArtistFilter != null) "library" else activeTab) {
+                val content = when {
+                    global && activeTab == "charts" -> "online"
+                    activeTab == "audio" || (activeTab == "singers" && selectedArtistFilter != null) -> "library"
+                    else -> activeTab
+                }
+                when (content) {
                     "library" -> {
-                        // Local search is scoped to the current singer, language and initial.
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            OutlinedTextField(
-                                value = query, onValueChange = { query = it }, singleLine = true,
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                                placeholder = { Text(selectedArtistFilter?.let { "$it · 搜歌" } ?: "本地歌名、歌手、首字母",
-                                    color = AppleTvColors.TextSecondary, maxLines = 1) },
-                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White, focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = AppleTvColors.GlassBorder)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                langs.forEach { lg ->
+                        if (!global) {
+                            // Local search is scoped to the current singer, language and initial.
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                OutlinedTextField(
+                                    value = query, onValueChange = { query = it }, singleLine = true,
+                                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                                    placeholder = { Text(selectedArtistFilter?.let { "$it · 搜歌" } ?: "本地歌名、歌手、首字母",
+                                        color = AppleTvColors.TextSecondary, maxLines = 1) },
+                                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White, focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = AppleTvColors.GlassBorder)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    langs.forEach { lg ->
+                                        AppleTvFocusButton(
+                                            text = lg,
+                                            accent = selectedLang == lg,
+                                            fontSize = 14.sp,
+                                            padding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                                            onClick = { selectedLang = lg }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(letters) { letter ->
                                     AppleTvFocusButton(
-                                        text = lg,
-                                        accent = selectedLang == lg,
+                                        text = letter,
+                                        accent = selectedLetter == letter,
                                         fontSize = 14.sp,
-                                        padding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                                        onClick = { selectedLang = lg }
+                                        padding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
+                                        onClick = { selectedLetter = letter }
                                     )
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(vertical = 2.dp)
-                        ) {
-                            items(letters) { letter ->
-                                AppleTvFocusButton(
-                                    text = letter,
-                                    accent = selectedLetter == letter,
-                                    fontSize = 14.sp,
-                                    padding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
-                                    onClick = { selectedLetter = letter }
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         if (loading && songs.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text("正在加载 NAS 曲库...", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
                             }
                         } else if (filteredSongs.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("没有匹配的歌曲，试试切换语种或首字母", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
+                                Text(if (global) "本分类暂无匹配，试试其他页签" else "没有匹配的歌曲，试试切换语种或首字母", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
                             }
                         } else {
                             // 2-Column Large KTV Horizontal Glass Cards (10-Foot Living Room Legibility!)
@@ -541,12 +577,10 @@ fun TvBrowseScreen(
                     "charts" -> {
                         val curChart = activeChart
                         if (curChart == null) {
-                            Text(
-                                text = "热门 KTV 榜单",
-                                color = Color.White,
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("在线榜单", Modifier.weight(1f), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                                AppleTvFocusButton("在线搜歌", { activeTab = "online" }, padding = PaddingValues(18.dp, 8.dp))
+                            }
                             Spacer(modifier = Modifier.height(16.dp))
                             if (playlists.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -558,7 +592,7 @@ fun TvBrowseScreen(
                                 }
                             } else {
                                 LazyVerticalGrid(
-                                state = chartGrid,
+                                    state = chartGrid,
                                     columns = GridCells.Fixed(2),
                                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -692,12 +726,16 @@ fun TvBrowseScreen(
                             searchRequest = onlineSource to term
                         }
                         CloudStage(
-                            source = onlineSource, query = onlineQuery, results = onlineResults,
+                            global = global, source = onlineSource, query = onlineQuery, results = onlineResults,
                             searching = searchingOnline, searched = searched, charts = featured,
                             index = pick, songs = suggestions, loading = loadingSuggestions,
                             singers = singers, tasks = tasks, playing = curSong != null,
                             onText = { onlineQuery = it; clearSearch() },
-                            onSource = { onlineSource = it; clearSearch() },
+                            onSource = {
+                                onlineSource = it
+                                clearSearch()
+                                if (onlineQuery.isNotBlank()) submit(onlineQuery)
+                            },
                             onSearch = ::submit, onChart = { pick = it },
                             onSong = { song ->
                                 when {

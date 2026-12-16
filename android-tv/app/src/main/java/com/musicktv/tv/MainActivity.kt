@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 page = Page.HOME
             }
             var browseTab by remember { mutableStateOf("library") }
+            var homeQuery by remember(serverUrl) { mutableStateOf("") }
             val browse: (String) -> Unit = { tab ->
                 browseTab = tab
                 showControls = false
@@ -328,6 +329,7 @@ class MainActivity : ComponentActivity() {
                 page == Page.BROWSE -> {
                     TvBrowseScreen(
                         initialTab = browseTab,
+                        initialQuery = if (browseTab == "search") homeQuery.trim() else "",
                         serverUrl = serverUrl,
                         songs = librarySongs,
                         singers = librarySingers,
@@ -428,7 +430,7 @@ class MainActivity : ComponentActivity() {
                             when {
                                 roomState.current != null -> page = Page.PLAYER
                                 starting -> Unit
-                                preview == null -> browse("online")
+                                preview == null -> browse("charts")
                                 else -> {
                                     starting = true
                                     lifecycleScope.launch {
@@ -443,7 +445,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
-                        songs = librarySongs.size,
+                        searchText = homeQuery,
+                        onText = { homeQuery = it },
+                        videoCount = librarySongs.count { it.mediaType == "video" },
+                        audioCount = librarySongs.count { it.mediaType == "audio" },
                         singers = librarySingers.size,
                         charts = catalogPlaylists.size,
                         serverUrl = serverUrl,
