@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -101,12 +102,18 @@ internal fun KaraokeHome(
     onVoiceClick: () -> Unit, onChangeServer: () -> Unit
 ) {
     val first = remember { FocusRequester() }
+    val firstCategory = remember { FocusRequester() }
+    val input = androidx.compose.ui.platform.LocalInputModeManager.current
     val searchFocus = remember { FocusRequester() }
     val interaction = remember { MutableInteractionSource() }
     val editing by interaction.collectIsFocusedAsState()
     val submit = { if (searchText.isBlank()) searchFocus.requestFocus() else onOpen("search") }
     val qr = remember(serverUrl) { generateQrBitmap("$serverUrl/m/", 432) }
-    LaunchedEffect(Unit) { first.requestFocus() }
+    LaunchedEffect(Unit) {
+        input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+        androidx.compose.runtime.withFrameNanos { }
+        first.requestFocus()
+    }
     Box(Modifier.fillMaxSize()) {
         AppleAmbientBackground(null)
         Column(Modifier.fillMaxSize().padding(horizontal = 38.dp, vertical = 23.dp),
@@ -134,12 +141,12 @@ internal fun KaraokeHome(
                     padding = PaddingValues(16.dp, 8.dp))
                 AppleTvFocusButton("已点歌单 · $queueCount", { onOpen("queue") },
                     modifier = Modifier.padding(end = 12.dp), padding = PaddingValues(15.dp, 8.dp))
-                Text(if (connected) "已连接" else "正在连接…", color = if (connected) Color(0xFF80F3C6) else Color.White,
+                Text(if (connected) "已连接" else "连接中", color = if (connected) Color(0xFF80F3C6) else Color.White,
                     fontSize = 14.sp, modifier = Modifier.padding(end = 14.dp))
                 AppleTvFocusButton("连接设置", onChangeServer, padding = PaddingValues(15.dp, 8.dp))
             }
             Row(Modifier.weight(1.65f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first),
+                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory },
                     listOf(Color(0xFF871455), Color(0xFFEA385F), Color(0xFF5328A4)), onPlayer) {
                     StageArt()
                     Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.68f).padding(start = 32.dp),
@@ -170,7 +177,9 @@ internal fun KaraokeHome(
                 val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFFE63770,0xFF149C93)
                 titles.forEachIndexed { index, title ->
                     val tone = Color(tones[index])
-                    Tile(Modifier.weight(1f).fillMaxHeight().onPreviewKeyEvent {
+                    Tile(Modifier.weight(1f).fillMaxHeight()
+                        .then(if (index == 0) Modifier.focusRequester(firstCategory) else Modifier)
+                        .focusProperties { up = first }.onPreviewKeyEvent {
                         if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) {
                             onOpen("rankings")
                             true

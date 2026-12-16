@@ -9,6 +9,11 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
@@ -309,189 +314,201 @@ class MainActivity : ComponentActivity() {
                 serverUrlState.value = ""
             }
 
-            when {
-                serverUrl.isBlank() -> {
-                    ConnectScreen(
-                        discovered = discovered,
-                        initialUrl = prefs.getString("server_url", "") ?: "",
-                        scanning = scanning,
-                        onRescan = {
-                            lifecycleScope.launch {
-                                scanning = true
-                                discovered = client.discoverLanServers()
-                                scanning = false
-                            }
-                        },
-                        onConnect = connectTo
-                    )
-                }
+            TvViewport {
+                when {
+                    serverUrl.isBlank() -> {
+                        ConnectScreen(
+                            discovered = discovered,
+                            initialUrl = prefs.getString("server_url", "") ?: "",
+                            scanning = scanning,
+                            onRescan = {
+                                lifecycleScope.launch {
+                                    scanning = true
+                                    discovered = client.discoverLanServers()
+                                    scanning = false
+                                }
+                            },
+                            onConnect = connectTo
+                        )
+                    }
 
-                page == Page.BROWSE -> {
-                    TvBrowseScreen(
-                        initialTab = browseTab,
-                        initialQuery = if (browseTab == "search") homeQuery.trim() else "",
-                        serverUrl = serverUrl,
-                        songs = librarySongs,
-                        singers = librarySingers,
-                        playlists = catalogPlaylists,
-                        tasks = tasks,
-                        loading = loadingSongs,
-                        roomState = roomState,
-                        isListening = isListening,
-                        voiceBanner = voiceBanner,
-                        onRefresh = {
-                            lifecycleScope.launch {
-                                loadingSongs = true
-                                librarySongs = client.fetchSongs()
-                                librarySingers = client.fetchSingers()
-                                catalogPlaylists = client.fetchPlaylists()
-                                client.refreshTasks()
-                                loadingSongs = false
-                            }
-                        },
-                        onPickSong = { song ->
-                            lifecycleScope.launch {
-                                val wasIdle = roomState.current == null
-                                val ok = client.addToQueue(song.id)
-                                if (ok) {
-                                    client.showVoiceBanner(if (wasIdle) "开始演唱：${song.title}" else "已加入点歌单：${song.title}")
-                                }
-                            }
-                        },
-                        onPickSongId = { songId, title ->
-                            lifecycleScope.launch {
-                                val wasIdle = roomState.current == null
-                                val ok = client.addToQueue(songId)
-                                if (ok) {
-                                    client.showVoiceBanner(if (wasIdle) "开始演唱：$title" else "已加入点歌单：$title")
-                                }
-                            }
-                        },
-                        onOnlineSingers = { client.fetchSingers(online = true) },
-                        onSingerSongs = { client.fetchSingerSongs(it) },
-                        onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
-                        onSearchOnline = { q, source -> client.searchOnline(q, source) },
-                        onDownloadOnline = { item ->
-                            lifecycleScope.launch {
-                                val ok = client.startOnlineDownload(item.url, item.title, item.uploader, item.source, autoQueue = true)
-                                client.showVoiceBanner(if (ok) "已加入歌单 · ${item.title}" else "下载提交失败")
-                                client.refreshTasks()
-                            }
-                        },
-                        onDownloadChartSong = { cs, useIgeba ->
-                            lifecycleScope.launch {
-                                if (useIgeba) {
-                                    val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
-                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "提交失败，请检查曲库")
+                    page == Page.BROWSE -> {
+                        TvBrowseScreen(
+                            initialTab = browseTab,
+                            initialQuery = if (browseTab == "search") homeQuery.trim() else "",
+                            serverUrl = serverUrl,
+                            songs = librarySongs,
+                            singers = librarySingers,
+                            playlists = catalogPlaylists,
+                            tasks = tasks,
+                            loading = loadingSongs,
+                            roomState = roomState,
+                            isListening = isListening,
+                            voiceBanner = voiceBanner,
+                            onRefresh = {
+                                lifecycleScope.launch {
+                                    loadingSongs = true
+                                    librarySongs = client.fetchSongs()
+                                    librarySingers = client.fetchSingers()
+                                    catalogPlaylists = client.fetchPlaylists()
                                     client.refreshTasks()
-                                    return@launch
+                                    loadingSongs = false
                                 }
-                                val q = listOf(cs.artist, cs.title).filter { it.isNotBlank() }.joinToString(" ")
-                                client.showVoiceBanner("正在为「${cs.title}」匹配 B站 KTV 源...")
-                                val found = client.searchOnline(q, "bilibili")
-                                val best = found.firstOrNull()
-                                if (best == null) {
-                                    client.showVoiceBanner("未找到「${cs.title}」的在线源")
-                                } else {
-                                    val ok = client.startOnlineDownload(best.url, cs.title, cs.artist, "bilibili", autoQueue = true)
-                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "下载提交失败")
+                            },
+                            onPickSong = { song ->
+                                lifecycleScope.launch {
+                                    val wasIdle = roomState.current == null
+                                    val ok = client.addToQueue(song.id)
+                                    if (ok) {
+                                        client.showVoiceBanner(if (wasIdle) "开始演唱：${song.title}" else "已加入点歌单：${song.title}")
+                                    }
+                                }
+                            },
+                            onPickSongId = { songId, title ->
+                                lifecycleScope.launch {
+                                    val wasIdle = roomState.current == null
+                                    val ok = client.addToQueue(songId)
+                                    if (ok) {
+                                        client.showVoiceBanner(if (wasIdle) "开始演唱：$title" else "已加入点歌单：$title")
+                                    }
+                                }
+                            },
+                            onOnlineSingers = { client.fetchSingers(online = true) },
+                            onSingerSongs = { client.fetchSingerSongs(it) },
+                            onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
+                            onSearchOnline = { q, source -> client.searchOnline(q, source) },
+                            onDownloadOnline = { item ->
+                                lifecycleScope.launch {
+                                    val ok = client.startOnlineDownload(item.url, item.title, item.uploader, item.source, autoQueue = true)
+                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${item.title}" else "下载提交失败")
                                     client.refreshTasks()
                                 }
+                            },
+                            onDownloadChartSong = { cs, useIgeba ->
+                                lifecycleScope.launch {
+                                    if (useIgeba) {
+                                        val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
+                                        client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "提交失败，请检查曲库")
+                                        client.refreshTasks()
+                                        return@launch
+                                    }
+                                    val q = listOf(cs.artist, cs.title).filter { it.isNotBlank() }.joinToString(" ")
+                                    client.showVoiceBanner("正在为「${cs.title}」匹配 B站 KTV 源...")
+                                    val found = client.searchOnline(q, "bilibili")
+                                    val best = found.firstOrNull()
+                                    if (best == null) {
+                                        client.showVoiceBanner("未找到「${cs.title}」的在线源")
+                                    } else {
+                                        val ok = client.startOnlineDownload(best.url, cs.title, cs.artist, "bilibili", autoQueue = true)
+                                        client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "下载提交失败")
+                                        client.refreshTasks()
+                                    }
+                                }
+                            },
+                            onPriorityTask = { id, priority ->
+                                lifecycleScope.launch {
+                                    if (!client.setTaskPriority(id, priority)) client.showVoiceBanner("任务已变化，请在歌单中重新选择")
+                                    client.refreshTasks()
+                                }
+                            },
+                            onCancelTask = { tid ->
+                                lifecycleScope.launch {
+                                    client.cancelTask(tid)
+                                    client.refreshTasks()
+                                }
+                            },
+                            onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
+                            onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
+                            onVoiceClick = { triggerVoiceCapture() },
+                            onHome = goHome,
+                            onChangeServer = {
+                                openSetup()
                             }
-                        },
-                        onPriorityTask = { id, priority ->
-                            lifecycleScope.launch {
-                                if (!client.setTaskPriority(id, priority)) client.showVoiceBanner("任务已变化，请在歌单中重新选择")
-                                client.refreshTasks()
-                            }
-                        },
-                        onCancelTask = { tid ->
-                            lifecycleScope.launch {
-                                client.cancelTask(tid)
-                                client.refreshTasks()
-                            }
-                        },
-                        onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
-                        onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
-                        onVoiceClick = { triggerVoiceCapture() },
-                        onHome = goHome,
-                        onChangeServer = {
-                            openSetup()
-                        }
-                    )
-                }
+                        )
+                    }
 
-                page == Page.HOME || roomState.current == null -> {
-                    KaraokeHome(
-                        currentTitle = roomState.current?.song?.title,
-                        previewTitle = preview?.title,
-                        preparing = starting || (loadingSongs && preview == null),
-                        queueCount = roomState.queue.size + (if (roomState.current == null) 0 else 1) +
-                            tasks.count { it.status == "queued" || it.status == "running" },
-                        onPlayer = {
-                            when {
-                                roomState.current != null -> page = Page.PLAYER
-                                starting -> Unit
-                                preview == null -> browse("charts")
-                                else -> {
-                                    starting = true
-                                    lifecycleScope.launch {
-                                        try {
-                                            val ok = client.addToQueue(preview.id)
-                                            if (ok && page == Page.HOME) page = Page.PLAYER
-                                            if (!ok) client.showVoiceBanner("播放失败，请检查 NAS 连接")
-                                        } finally {
-                                            starting = false
+                    page == Page.HOME || roomState.current == null -> {
+                        KaraokeHome(
+                            currentTitle = roomState.current?.song?.title,
+                            previewTitle = preview?.title,
+                            preparing = starting || (loadingSongs && preview == null),
+                            queueCount = roomState.queue.size + (if (roomState.current == null) 0 else 1) +
+                                tasks.count { it.status == "queued" || it.status == "running" },
+                            onPlayer = {
+                                when {
+                                    roomState.current != null -> page = Page.PLAYER
+                                    starting -> Unit
+                                    preview == null -> browse("charts")
+                                    else -> {
+                                        starting = true
+                                        lifecycleScope.launch {
+                                            try {
+                                                val ok = client.addToQueue(preview.id)
+                                                if (ok && page == Page.HOME) page = Page.PLAYER
+                                                if (!ok) client.showVoiceBanner("播放失败，请检查 NAS 连接")
+                                            } finally {
+                                                starting = false
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        },
-                        searchText = homeQuery,
-                        onText = { homeQuery = it },
-                        videoCount = librarySongs.count { it.mediaType == "video" },
-                        audioCount = librarySongs.count { it.mediaType == "audio" },
-                        singers = librarySingers.size,
-                        charts = catalogPlaylists.size,
-                        serverUrl = serverUrl,
-                        connected = connected,
-                        isListening = isListening,
-                        voiceBanner = voiceBanner,
-                        onOpen = browse,
-                        onVoiceClick = { triggerVoiceCapture() },
-                        onChangeServer = openSetup
-                    )
-                }
+                            },
+                            searchText = homeQuery,
+                            onText = { homeQuery = it },
+                            videoCount = librarySongs.count { it.mediaType == "video" },
+                            audioCount = librarySongs.count { it.mediaType == "audio" },
+                            singers = librarySingers.size,
+                            charts = catalogPlaylists.size,
+                            serverUrl = serverUrl,
+                            connected = connected,
+                            isListening = isListening,
+                            voiceBanner = voiceBanner,
+                            onOpen = browse,
+                            onVoiceClick = { triggerVoiceCapture() },
+                            onChangeServer = openSetup
+                        )
+                    }
 
-                else -> {
-                    KtvPlayerScreen(
-                        serverUrl = serverUrl,
-                        roomState = roomState,
-                        lyrics = lyrics,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        engine = engine,
-                        showControls = showControls,
-                        pendingCount = tasks.count { it.status == "queued" || it.status == "running" },
-                        onQueue = { browse("queue") },
-                        onTogglePlay = { client.sendControl("toggle_play") },
-                        onReplay = { client.sendControl("replay") },
-                        onNext = { client.sendControl("next") },
-                        onCycleAudioMode = {
-                            val next = when (roomState.audioMode) {
-                                "original" -> if (engine.hasMultipleAudioTracks) "accompaniment" else "guide"
-                                "guide" -> "accompaniment"
-                                else -> "original"
+                    else -> {
+                        KtvPlayerScreen(
+                            serverUrl = serverUrl,
+                            roomState = roomState,
+                            lyrics = lyrics,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            engine = engine,
+                            showControls = showControls,
+                            pendingCount = tasks.count { it.status == "queued" || it.status == "running" },
+                            onQueue = { browse("queue") },
+                            onTogglePlay = { client.sendControl("toggle_play") },
+                            onReplay = { client.sendControl("replay") },
+                            onNext = { client.sendControl("next") },
+                            onCycleAudioMode = {
+                                val next = when (roomState.audioMode) {
+                                    "original" -> if (engine.hasMultipleAudioTracks) "accompaniment" else "guide"
+                                    "guide" -> "accompaniment"
+                                    else -> "original"
+                                }
+                                client.sendControl("audio_mode", audioMode = next)
+                            },
+                            onStepPitch = { delta ->
+                                val next = (roomState.pitchSemitones + delta).coerceIn(-4, 4)
+                                client.sendControl("pitch", pitchSemitones = next)
                             }
-                            client.sendControl("audio_mode", audioMode = next)
-                        },
-                        onStepPitch = { delta ->
-                            val next = (roomState.pitchSemitones + delta).coerceIn(-4, 4)
-                            client.sendControl("pitch", pitchSemitones = next)
-                        }
-                    )
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    // Some TV launchers report a phone-like density even in landscape.
+    @Composable
+    private fun TvViewport(content: @Composable () -> Unit) {
+        BoxWithConstraints {
+            val density = LocalDensity.current
+            val fit = minOf(density.density, constraints.maxWidth / 960f, constraints.maxHeight / 540f)
+            CompositionLocalProvider(LocalDensity provides Density(fit, density.fontScale), content = content)
         }
     }
 

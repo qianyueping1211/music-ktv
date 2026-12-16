@@ -211,7 +211,11 @@ fun TvBrowseScreen(
         return Modifier.focusRequester(requester)
     }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { tabFocus.getValue(startTab).requestFocus() }
+    val input = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+        if (!rankings || playlists.isEmpty()) tabFocus.getValue(startTab).requestFocus()
+    }
     LaunchedEffect(searchRequest, onlineSource, onlineQuery) {
         val request = searchRequest
         if (request == null || request != (onlineSource to onlineQuery)) {
@@ -973,6 +977,12 @@ private fun AppleKtvSongRowCard(
     }
 }
 
+private fun coverBrush(name: String): Brush {
+    val hue = (name.hashCode() and 0x7fffffff) % 360
+    return Brush.linearGradient(listOf(Color.hsv(hue.toFloat(), .66f, .88f),
+        Color.hsv(((hue + 50) % 360).toFloat(), .78f, .52f)))
+}
+
 @Composable
 private fun AppleSingerAvatarCard(
     singer: SingerItem,
@@ -1000,27 +1010,11 @@ private fun AppleSingerAvatarCard(
             border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) Color.White else AppleTvColors.GlassBorder),
             shadowElevation = if (focused) 22.dp else 6.dp
         ) {
-            if (singer.avatarUrl.isNotBlank()) {
-                AsyncImage(
-                    model = singer.avatarUrl,
-                    contentDescription = singer.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0x99FA2D48), Color(0x993A2A9A)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = singer.name.take(1),
-                        fontSize = 46.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
+            Box(Modifier.fillMaxSize().background(coverBrush(singer.name)), contentAlignment = Alignment.Center) {
+                Text(singer.name.take(1), color = Color.White, fontSize = 46.sp, fontWeight = FontWeight.Bold)
+                if (singer.avatarUrl.isNotBlank()) AsyncImage(
+                    model = singer.avatarUrl, contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -1073,25 +1067,15 @@ private fun AppleChartCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (playlist.picture.isNotBlank()) {
-                AsyncImage(
-                    model = playlist.picture,
-                    contentDescription = playlist.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(Color(0x99FA2D48), Color(0x995E5CE6)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("🏆", fontSize = 36.sp)
+            Box(Modifier.size(92.dp).clip(RoundedCornerShape(16.dp))
+                .background(coverBrush(playlist.name)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(playlist.name.take(2), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black)
+                    Text("K T V", color = Color.White.copy(.82f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
+                if (playlist.picture.isNotBlank()) AsyncImage(
+                    model = playlist.picture, contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
