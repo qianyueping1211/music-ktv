@@ -258,7 +258,7 @@ fun KtvPlayerScreen(
                     }
                 }
                 AppleGlassCard(Modifier.weight(1f), cornerRadius = 24.dp, fillColor = Color(0xCC111119)) {
-                    Text(if (nextSong != null) "下一首  ${nextSong.title}" else "确定键控制播放 · 返回键点歌",
+                    Text(if (nextSong != null) "下一首  ${nextSong.title}" else "确定键控制播放 · 返回首页",
                         color = if (ending) AppleTvColors.Champagne else Color.White,
                         fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp))
