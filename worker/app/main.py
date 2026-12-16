@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -91,10 +93,14 @@ def post_callback(payload: Dict[str, Any]) -> None:
     jobs_state[payload["job_id"]] = payload
     if not SERVER_URL:
         return
-    try:
-        httpx.post(f"{SERVER_URL}/api/internal/task-callback", json=payload, timeout=8.0)
-    except Exception:
-        pass
+    # The server also reconciles missing callbacks using the worker snapshot.
+    for attempt in range(3 if payload["status"] in ("completed", "failed", "cancelled") else 1):
+        try:
+            httpx.post(f"{SERVER_URL}/api/internal/task-callback", json=payload, timeout=8.0).raise_for_status()
+            return
+        except httpx.HTTPError:
+            if attempt < 2 and payload["status"] != "running":
+                time.sleep(1 + attempt)
 
 
 def parse_bili_duration(raw: Any) -> int:
@@ -181,6 +187,63 @@ def normalize_search_entries(entries: List[Dict[str, Any]], source: str) -> List
     return items
 
 
+def run_separator(job_id, cmd, env, timeout=7200):
+    """Read tqdm without blocking Demucs on a slow callback or waiting forever on a silent process."""
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace")
+    with proc_lock:
+        active_procs[job_id] = proc
+    tail = deque(maxlen=8)
+    percent = 0
+
+    def consume():
+        nonlocal percent
+        for line in proc.stdout:
+            tail.append(line.strip()[-300:])
+            # Ignore the model download bar, whose units are bytes.
+            match = re.search(r"(\d{1,3})%\|.*\|\s*[\d.]+/[\d.]+\s*\[", line)
+            if match:
+                percent = max(percent, min(100, int(match[1])))
+
+    reader = threading.Thread(target=consume, daemon=True)
+    reader.start()
+    started = last = time.monotonic()
+    reported = 0
+    try:
+        while proc.poll() is None:
+            if is_cancelled(job_id):
+                raise RuntimeError("cancelled")
+            now = time.monotonic()
+            elapsed = int(now - started)
+            if elapsed >= timeout:
+                raise RuntimeError("AI 分离超时，请检查模型下载和 NAS 负载后重试")
+            if now - last >= 15 or (percent > reported and now - last >= 2):
+                state = jobs_state.get(job_id)
+                if state:
+                    start = 62 if state["type"] == "download" else 15
+                    label = f"AI 分离 {percent}%" if percent else "准备模型与音频"
+                    post_callback({**state, "progress": start + (87-start)*percent//100,
+                                   "message": f"{label} · 已用 {elapsed//60}分{elapsed%60:02d}秒"})
+                last, reported = now, percent
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        reader.join(timeout=2)
+        if not reader.is_alive():
+            proc.stdout.close()
+        with proc_lock:
+            active_procs.pop(job_id, None)
+    if proc.returncode:
+        raise RuntimeError("Demucs 分离失败：" + " ".join(tail)[-180:])
+    if job_id in jobs_state and not is_cancelled(job_id):
+        post_callback({**jobs_state[job_id], "progress": 88, "message": "正在编码人声和伴奏"})
+
+
 def run_demucs_two_stems(input_path: Path, stems_out_dir: Path, job_id: str = "") -> bool:
     stems_out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ktv_demucs_") as tmp:
@@ -200,11 +263,9 @@ def run_demucs_two_stems(input_path: Path, stems_out_dir: Path, job_id: str = ""
             str(tmp_dir),
             str(input_path),
         ]
-        res = run_cancellable(job_id, cmd, env=env) if job_id else subprocess.run(cmd, env=env, capture_output=True, text=True)
-        if job_id and is_cancelled(job_id):
+        run_separator(job_id, cmd, env)
+        if is_cancelled(job_id):
             raise RuntimeError("cancelled")
-        if res.returncode != 0:
-            raise RuntimeError(f"demucs failed: {res.stderr[-400:]}")
 
         model_dir = tmp_dir / DEMUCS_MODEL
         stem_folder = next((p for p in model_dir.iterdir() if p.is_dir()), None)
@@ -235,6 +296,7 @@ def run_demucs_two_stems(input_path: Path, stems_out_dir: Path, job_id: str = ""
                 ],
                 capture_output=True,
                 text=True,
+                timeout=600,
             )
             if ff.returncode != 0:
                 raise RuntimeError(f"ffmpeg encode {dst_name} failed: {ff.stderr[-300:]}")
@@ -270,7 +332,7 @@ def mux_dual_track_video(video_path: Path, instrumental_path: Path) -> Path:
         "+faststart",
         str(dual_path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     if res.returncode != 0:
         raise RuntimeError(f"ffmpeg mux dual-track failed: {res.stderr[-300:]}")
     return dual_path
@@ -599,6 +661,10 @@ def worker_loop() -> None:
                 process_download_job(item["req"])
             elif item["kind"] == "separate":
                 process_separate_job(item["req"])
+        except Exception as exc:
+            req = item["req"]
+            post_callback(dict(job_id=req.job_id, type=item["kind"], status="failed", progress=0,
+                               message=f"任务中断 ({type(exc).__name__})", title=req.title))
         finally:
             job_queue.task_done()
 
@@ -650,12 +716,14 @@ def search(
 
 @app.post("/jobs/download")
 def enqueue_download(req: DownloadJobRequest) -> Dict[str, Any]:
+    jobs_state[req.job_id] = {"job_id": req.job_id, "status": "queued"}
     job_queue.put({"kind": "download", "req": req})
     return {"queued": True, "job_id": req.job_id}
 
 
 @app.post("/jobs/separate")
 def enqueue_separate(req: SeparateJobRequest) -> Dict[str, Any]:
+    jobs_state[req.job_id] = {"job_id": req.job_id, "status": "queued"}
     job_queue.put({"kind": "separate", "req": req})
     return {"queued": True, "job_id": req.job_id}
 
@@ -678,3 +746,8 @@ def get_job(job_id: str) -> Dict[str, Any]:
     if job_id not in jobs_state:
         raise HTTPException(status_code=404, detail="job not found")
     return jobs_state[job_id]
+
+@app.post("/jobs/status")
+def job_snapshot(ids: List[str]):
+    # An explicit missing value is distinct from a network error or a pre-upgrade worker.
+    return {job_id: jobs_state.get(job_id) for job_id in ids}

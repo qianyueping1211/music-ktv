@@ -116,3 +116,19 @@ func (c *Client) postJSON(path string, payload any) error {
 	}
 	return nil
 }
+
+func (c *Client) Snapshot(ids []string, out any) error {
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Post(c.baseURL+"/jobs/status", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("worker status HTTP %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}

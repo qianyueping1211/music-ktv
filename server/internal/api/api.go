@@ -492,23 +492,33 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
+type workerEvent struct {
+	JobID       string `json:"job_id"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Progress    int    `json:"progress"`
+	Message     string `json:"message"`
+	SongID      string `json:"song_id"`
+	Title       string `json:"title"`
+	Source      string `json:"source"`
+	HasStems    bool   `json:"has_stems"`
+	DualTrackMV bool   `json:"dual_track_mv"`
+}
+
 func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		JobID       string `json:"job_id"`
-		Type        string `json:"type"`
-		Status      string `json:"status"`
-		Progress    int    `json:"progress"`
-		Message     string `json:"message"`
-		SongID      string `json:"song_id"`
-		Title       string `json:"title"`
-		Source      string `json:"source"`
-		HasStems    bool   `json:"has_stems"`
-		DualTrackMV bool   `json:"dual_track_mv"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid callback")
+	var body workerEvent
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.JobID == "" {
+		writeErr(w, 400, "invalid callback")
 		return
 	}
+	if err := s.applyWorkerEvent(body, 0); err != nil {
+		writeErr(w, 500, "task storage unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 	task := model.Task{
 		ID:       body.JobID,
 		Type:     body.Type,
@@ -519,7 +529,10 @@ func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
 		Title:    body.Title,
 		Source:   body.Source,
 	}
-	_ = s.store.UpsertTask(task)
+	changed, err := s.store.ApplyWorkerTask(task, expected)
+	if err != nil || !changed {
+		return err
+	}
 	s.room.BroadcastEvent("task_update", task)
 
 	if body.Status == "failed" || body.Status == "cancelled" {
@@ -556,7 +569,59 @@ func (s *Server) handleTaskCallback(w http.ResponseWriter, r *http.Request) {
 			}()
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
+}
+
+// Reconcile only tasks whose callbacks have gone quiet. A failed HTTP request
+// never means a job was lost. Old workers do not implement the snapshot route.
+func (s *Server) ReconcileTasks() {
+	for {
+		if err := s.reconcileOnce(time.Now().Add(-90 * time.Second).UnixMilli()); err != nil {
+			log.Printf("task reconciliation deferred: %v", err)
+		}
+		time.Sleep(45 * time.Second)
+	}
+}
+
+func (s *Server) reconcileOnce(cutoff int64) error {
+	tasks, err := s.store.QuietTasks(cutoff)
+	if err != nil || len(tasks) == 0 {
+		return err
+	}
+	ids := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.ID)
+	}
+	var snapshot map[string]*workerEvent
+	if err := s.worker.Snapshot(ids, &snapshot); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		event, ok := snapshot[task.ID]
+		if !ok {
+			continue
+		}
+		if event == nil {
+			event = &workerEvent{JobID: task.ID, Type: task.Type, Status: "failed", Progress: task.Progress,
+				Message: "Worker 已丢失任务，请在本地曲库检查歌曲或重新提交"}
+		}
+		if event.JobID != task.ID || event.Type != task.Type || event.Status == "queued" {
+			continue
+		}
+		if event.Title == "" {
+			event.Title = task.Title
+		}
+		if event.Source == "" {
+			event.Source = task.Source
+		}
+		if event.SongID == "" {
+			event.SongID = task.SongID
+		}
+		if err := s.applyWorkerEvent(*event, task.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleAdminScan(w http.ResponseWriter, r *http.Request) {

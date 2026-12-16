@@ -346,3 +346,34 @@ func boolToInt(b bool) int {
 	}
 	return 0
 }
+
+// A late callback must not bring a cancelled job back to life or queue a song twice.
+func (s *Store) ApplyWorkerTask(t model.Task, expected int64) (bool, error) {
+	res, err := s.db.Exec(`UPDATE tasks SET status=?,progress=?,message=?,
+        song_id=COALESCE(NULLIF(?,''),song_id),title=COALESCE(NULLIF(?,''),title),
+        updated_at=MAX(updated_at+1,?) WHERE id=? AND status IN ('running','queued')
+        AND (?=0 OR updated_at=?)`, t.Status, t.Progress, t.Message, t.SongID, t.Title, time.Now().UnixMilli(), t.ID, expected, expected)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *Store) QuietTasks(cutoff int64) ([]model.Task, error) {
+	rows, err := s.db.Query(`SELECT id,type,progress,song_id,title,source,updated_at
+    FROM tasks WHERE status IN ('running','queued') AND updated_at<? ORDER BY updated_at`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []model.Task
+	for rows.Next() {
+		var t model.Task
+		if err := rows.Scan(&t.ID, &t.Type, &t.Progress, &t.SongID, &t.Title, &t.Source, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, t)
+	}
+	return result, rows.Err()
+}

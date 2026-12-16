@@ -59,6 +59,7 @@ func main() {
 	discovery.StartUDPResponder(port, cfg.ServerName)
 
 	srv := api.New(store, cat, sc, ly, rm, wk, cacheDir)
+	go srv.ReconcileTasks()
 	addr := ":" + strconv.Itoa(port)
 	api.LogStartup(addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
