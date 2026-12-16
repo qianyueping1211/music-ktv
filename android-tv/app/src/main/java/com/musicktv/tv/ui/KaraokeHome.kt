@@ -147,7 +147,7 @@ internal fun KaraokeHome(
                 AppleTvFocusButton("连接设置", onChangeServer, padding = PaddingValues(15.dp, 8.dp))
             }
             Row(Modifier.weight(1.65f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory },
+                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory; up = searchFocus },
                     listOf(Color(0xFF871455), Color(0xFFEA385F), Color(0xFF5328A4)), onPlayer) {
                     StageArt()
                     Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.68f).padding(start = 32.dp),

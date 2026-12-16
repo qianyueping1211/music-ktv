@@ -718,7 +718,10 @@ fun TvBrowseScreen(
                                     itemsIndexed(chartSongs, key = { i, s -> "${s.number}:$i" }) { idx, cs ->
                                         val primary = (if (idx == 0) target("chartSong") else Modifier)
                                             .focusProperties { left = if (rankings) chartBack else tabFocus.getValue("charts") }
-                                        AppleGlassCard(cornerRadius = 18.dp) {
+                                        var rowFocused by remember { mutableStateOf(false) }
+                                        AppleGlassCard(modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus }.focusGroup(),
+                                            cornerRadius = 18.dp,
+                                            fillColor = if (rowFocused) Color(0x55EA3864) else AppleTvColors.GlassFill) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -739,7 +742,7 @@ fun TvBrowseScreen(
                                                         modifier = Modifier.width(34.dp)
                                                     )
                                                     Column {
-                                                        Text(cs.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                                        Text(cs.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         Text(
                                                             listOf(cs.artist, cs.language).filter { it.isNotBlank() }.joinToString(" · "),
                                                             color = AppleTvColors.TextSecondary,
@@ -747,36 +750,33 @@ fun TvBrowseScreen(
                                                         )
                                                     }
                                                 }
-                                                if (cs.localSongId.isNotBlank()) {
+                                                val local = cs.localSongId.isNotBlank()
+                                                // Keep the primary action in one column, even when a row has no alternate.
+                                                AppleTvFocusButton(
+                                                    modifier = primary.width(124.dp),
+                                                    text = when {
+                                                        !local -> "下载并点唱"
+                                                        cs.localMediaType == "video" -> "本地 MV"
+                                                        cs.localMediaType == "audio" -> "本地音频"
+                                                        else -> "本地点唱"
+                                                    },
+                                                    accent = true, fontSize = 15.sp,
+                                                    padding = PaddingValues(10.dp, 9.dp),
+                                                    onClick = {
+                                                        if (local) onPickSongId(cs.localSongId, cs.title)
+                                                        else onDownloadChartSong(cs, true)
+                                                    }
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                if (!local || cs.localMediaType == "audio") {
                                                     AppleTvFocusButton(
-                                                        modifier = primary,
-                                                        text = when (cs.localMediaType) {
-                                                            "video" -> "本地 MV"
-                                                            "audio" -> "本地音频"
-                                                            else -> "本地点唱"
-                                                        },
-                                                        accent = true,
-                                                        fontSize = 15.sp,
-                                                        padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                                                        onClick = { onPickSongId(cs.localSongId, cs.title) }
+                                                        modifier = Modifier.width(92.dp),
+                                                        text = if (local) "在线 MV" else "B站备选",
+                                                        fontSize = 14.sp, padding = PaddingValues(8.dp, 9.dp),
+                                                        onClick = { onDownloadChartSong(cs, local) }
                                                     )
                                                 } else {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        AppleTvFocusButton(
-                                                            modifier = primary,
-                                                            text = "☁️ 下载并点唱",
-                                                            accent = true,
-                                                            fontSize = 15.sp,
-                                                            padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
-                                                            onClick = { onDownloadChartSong(cs, true) }
-                                                        )
-                                                        AppleTvFocusButton(
-                                                            text = "B站备选",
-                                                            fontSize = 14.sp,
-                                                            padding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                                                            onClick = { onDownloadChartSong(cs, false) }
-                                                        )
-                                                    }
+                                                    Spacer(Modifier.width(92.dp))
                                                 }
                                             }
                                         }
