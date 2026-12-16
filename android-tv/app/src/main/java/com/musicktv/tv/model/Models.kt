@@ -41,6 +41,7 @@ data class CatalogPlaylistSong(
     val artist: String,
     val language: String,
     val localSongId: String,
+    val localMediaType: String,
     val hasStems: Boolean
 )
 
@@ -55,6 +56,7 @@ data class OnlineResult(
 )
 
 data class TaskItem(
+    val updatedAt: Long,
     val autoQueue: Boolean,
     val priority: Boolean,
     val id: String,
@@ -140,6 +142,7 @@ object JsonParsers {
         artist = obj.optString("artist", ""),
         language = obj.optString("language", ""),
         localSongId = obj.optString("local_song_id", ""),
+        localMediaType = obj.optString("local_media_type", ""),
         hasStems = obj.optBoolean("has_stems", false)
     )
 
@@ -154,6 +157,7 @@ object JsonParsers {
     )
 
     fun parseTask(obj: JSONObject): TaskItem = TaskItem(
+        updatedAt = obj.optLong("updated_at", System.currentTimeMillis()),
         autoQueue = obj.optBoolean("auto_queue", false),
         priority = obj.optBoolean("priority", false),
         id = obj.optString("id", ""),

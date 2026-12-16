@@ -109,7 +109,7 @@ fun TvBrowseScreen(
     var activeTab by remember { mutableStateOf(startTab) }
     val mediaTabs = listOf("library" to "本地曲库", "charts" to "在线榜单", "audio" to "本地音频")
     val localMatches = remember(songs, initialQuery) {
-        val words = initialQuery.trim().split(Regex("\s+"))
+        val words = initialQuery.trim().split(Regex("""\s+"""))
         if (!global) songs else songs.filter { song ->
             words.all { word -> song.title.contains(word, true) || song.artist.contains(word, true) ||
                 song.initials.contains(word, true) || song.pinyin.contains(word, true) }
@@ -155,10 +155,6 @@ fun TvBrowseScreen(
         onlineResults = emptyList()
         searched = false
     }
-    BackHandler(activeTab == "online" && onlineQuery.isEmpty() && !searched) {
-        activeTab = "charts"
-        tabFocus.getValue("charts").requestFocus()
-    }
     val activeTaskCount = remember(tasks) { tasks.count { it.status == "queued" || it.status == "running" } }
     val mobileUrl = "$serverUrl/m/"
     val sidebarQr = remember(mobileUrl) { generateQrBitmap(mobileUrl, 180) }
@@ -169,6 +165,10 @@ fun TvBrowseScreen(
     val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
     val tabFocus = remember {
         listOf("library", "singers", "charts", "audio", "queue").associateWith { FocusRequester() }
+    }
+    BackHandler(activeTab == "online" && onlineQuery.isEmpty() && !searched) {
+        activeTab = "charts"
+        tabFocus.getValue("charts").requestFocus()
     }
     var sidebarFocused by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<String?>(null) }
@@ -646,7 +646,7 @@ fun TvBrowseScreen(
                                     contentPadding = PaddingValues(bottom = 32.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    itemsIndexed(chartSongs, key = { _, s -> s.number }) { idx, cs ->
+                                    itemsIndexed(chartSongs, key = { i, s -> "${s.number}:$i" }) { idx, cs ->
                                         val primary = (if (idx == 0) target("chartSong") else Modifier)
                                             .focusProperties { left = tabFocus.getValue("charts") }
                                         AppleGlassCard(cornerRadius = 18.dp) {
@@ -681,7 +681,11 @@ fun TvBrowseScreen(
                                                 if (cs.localSongId.isNotBlank()) {
                                                     AppleTvFocusButton(
                                                         modifier = primary,
-                                                        text = "本地点唱",
+                                                        text = when (cs.localMediaType) {
+                                                            "video" -> "本地 MV"
+                                                            "audio" -> "本地音频"
+                                                            else -> "本地点唱"
+                                                        },
                                                         accent = true,
                                                         fontSize = 15.sp,
                                                         padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
@@ -1059,7 +1063,7 @@ private fun TvQueueList(
     onRemove: (String) -> Unit
 ) {
     val active = tasks.filter { it.status == "running" || it.status == "queued" }
-    val failed = tasks.distinctBy { it.title }.filter { it.status == "failed" }.take(3)
+    val failed = tasks.distinctBy { it.title }.filter { it.status == "failed" && it.updatedAt > System.currentTimeMillis() - 30 * 60_000L }.take(3)
     if (current == null && queue.isEmpty() && active.isEmpty() && failed.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("当前队列为空，去「点歌台」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
