@@ -29,14 +29,11 @@ import kotlin.math.sin
 @Composable
 internal fun RoomMark() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Canvas(Modifier.size(30.dp)) {
-            val unit = size.width / 12
-            listOf(4, 8, 11, 6, 3).forEachIndexed { i, length ->
-                val x = (1 + 2.5f * i) * unit
-                drawLine(Color(0xFFFF506F), Offset(x, center.y - length * unit / 2),
-                    Offset(x, center.y + length * unit / 2), unit * 1.5f, StrokeCap.Round)
-            }
-        }
+        Image(
+            painter = androidx.compose.ui.res.painterResource(com.musicktv.tv.R.mipmap.ic_music_ktv),
+            contentDescription = null,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+        )
         Text("Music KTV", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 }
