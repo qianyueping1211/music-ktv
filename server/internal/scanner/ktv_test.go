@@ -1,0 +1,59 @@
+package scanner
+
+import (
+	"github.com/musicktv/music-ktv/server/internal/db"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestKTVSearchPriority(t *testing.T) {
+	root := t.TempDir()
+	store, err := db.Open(filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ktv, music, downloads := filepath.Join(root, "KTV"), filepath.Join(root, "音乐"), filepath.Join(root, "downloads")
+	mv := filepath.Join(ktv, "华语", "王菲 - 红豆 [igeba].MP4")
+	mp3 := filepath.Join(music, "王菲 - 红豆.mp3")
+	for _, path := range []string{mv, mp3, filepath.Join(downloads, "王菲 - 红豆 [dual].mkv")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc := New(store, nil, ktv, music, downloads, t.TempDir())
+	if n, err := sc.ScanAll(); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if err := store.SetSongStems(SongIDFromPath(mp3), true, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "王菲", "红豆", "hd", "hongdou"} {
+		songs, total, err := store.ListSongs(q, "", 1, 0)
+		if err != nil || total != 3 || len(songs) != 1 || songs[0].FilePath != mv || songs[0].Source != "local_ktv" {
+			t.Fatal(q, songs, total, err)
+		}
+	}
+	audio, total, err := store.ListSongs("红豆", "audio", 10, 0)
+	if err != nil || total != 1 || audio[0].FilePath != mp3 {
+		t.Fatal(audio, total, err)
+	}
+	titles, err := store.CatalogSongs()
+	if err != nil || len(titles) != 3 || titles[0].ID != SongIDFromPath(mv) {
+		t.Fatal(titles, err)
+	}
+	if err := os.Remove(mv); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sc.ScanAll(); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	songs, total, err := store.ListSongs("红豆", "", 10, 0)
+	if err != nil || total != 2 || songs[0].MediaType != "video" || songs[1].FilePath != mp3 {
+		t.Fatal(songs, total, err)
+	}
+}

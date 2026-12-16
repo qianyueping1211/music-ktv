@@ -32,7 +32,7 @@ func TestIgebaQueue(t *testing.T) {
 	defer store.Close()
 	rm := room.NewManager()
 	folder := t.TempDir()
-	sc := scanner.New(store, cat, "", folder, t.TempDir())
+	sc := scanner.New(store, cat, "", "", folder, t.TempDir())
 	jobs := make(chan workerclient.DownloadRequest, 1)
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var job workerclient.DownloadRequest

@@ -19,6 +19,7 @@ import (
 
 func main() {
 	port := envInt("PORT", 8080)
+	ktvDir := envStr("KTV_DIR", "/data/ktv")
 	musicDir := envStr("MUSIC_DIR", "/data/music")
 	downloadsDir := envStr("DOWNLOADS_DIR", "/data/downloads")
 	cacheDir := envStr("CACHE_DIR", "/data/cache")
@@ -44,7 +45,7 @@ func main() {
 			st.HasCatalog, st.SongCount, st.PlaylistCount, st.HasPortraits)
 	}
 
-	sc := scanner.New(store, cat, musicDir, downloadsDir, cacheDir)
+	sc := scanner.New(store, cat, ktvDir, musicDir, downloadsDir, cacheDir)
 	ly := lyrics.New(cacheDir)
 	rm := room.NewManager()
 	wk := workerclient.New(workerURL)

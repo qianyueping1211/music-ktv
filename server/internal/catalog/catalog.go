@@ -229,7 +229,10 @@ func (s *Service) GetPlaylistSongs(number string, pkgType int, localSongs []mode
 				localByTitle[nt] = ls
 			}
 			if na != "" {
-				localByTitleArtist[nt+"|"+na] = ls
+				key := nt + "|" + na
+				if _, exists := localByTitleArtist[key]; !exists {
+					localByTitleArtist[key] = ls
+				}
 			}
 		}
 	}

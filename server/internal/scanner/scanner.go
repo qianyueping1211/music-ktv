@@ -30,6 +30,10 @@ var videoExts = map[string]bool{
 	".mp4":  true,
 	".mkv":  true,
 	".webm": true,
+	".mov":  true,
+	".m4v":  true,
+	".ts":   true,
+	".m2ts": true,
 	".mpg":  true,
 	".mpeg": true,
 }
@@ -37,6 +41,7 @@ var videoExts = map[string]bool{
 type Scanner struct {
 	store        *db.Store
 	catalog      *catalog.Service
+	ktvDir       string
 	musicDir     string
 	downloadsDir string
 	cacheDir     string
@@ -45,10 +50,11 @@ type Scanner struct {
 	scanning     bool
 }
 
-func New(store *db.Store, cat *catalog.Service, musicDir, downloadsDir, cacheDir string) *Scanner {
+func New(store *db.Store, cat *catalog.Service, ktvDir, musicDir, downloadsDir, cacheDir string) *Scanner {
 	return &Scanner{
 		store:        store,
 		catalog:      cat,
+		ktvDir:       ktvDir,
 		musicDir:     musicDir,
 		downloadsDir: downloadsDir,
 		cacheDir:     cacheDir,
@@ -97,6 +103,7 @@ func (s *Scanner) scanLocked() (int, error) {
 		path   string
 		source string
 	}{
+		{s.ktvDir, "local_ktv"},
 		{s.musicDir, "local"},
 		{s.downloadsDir, "online"},
 	}
@@ -208,15 +215,18 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	py, init := BuildPinyin(title + " " + artist)
 
 	source := defaultSource
-	lowerBase := strings.ToLower(base)
-	if strings.Contains(lowerBase, "[igeba]") {
-		source = "igeba"
-	} else if strings.Contains(lowerBase, "[bilibili]") {
-		source = "bilibili"
-	} else if strings.Contains(lowerBase, "[youtube]") {
-		source = "youtube"
-	}
+	// Preserve KTV priority even when a local filename has a provider tag.
+	if defaultSource != "local_ktv" {
+		lowerBase := strings.ToLower(base)
+		if strings.Contains(lowerBase, "[igeba]") {
+			source = "igeba"
+		} else if strings.Contains(lowerBase, "[bilibili]") {
+			source = "bilibili"
+		} else if strings.Contains(lowerBase, "[youtube]") {
+			source = "youtube"
+		}
 
+	}
 	displayTitle := cleanDisplayTitle(title)
 	language := ""
 	if s.catalog != nil {

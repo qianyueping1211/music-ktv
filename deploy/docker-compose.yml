@@ -11,6 +11,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - PORT=8080
+      - KTV_DIR=/data/ktv
       - MUSIC_DIR=/data/music
       - DOWNLOADS_DIR=/data/downloads
       - CACHE_DIR=/data/cache
@@ -18,6 +19,7 @@ services:
       - DB_PATH=/data/db/music-ktv.db
       - WORKER_URL=http://music-ktv-worker:8090
     volumes:
+      - /vol3/1000/Media/link/KTV:/data/ktv:ro                  # 本地 KTV 视频优先
       - /vol3/1000/Media/link/音乐:/data/music:ro                 # 本地歌曲目录（只读挂载）
       - /vol1/1000/Docker/music-ktv/data/downloads:/data/downloads # 在线下载入库目录
       - /vol1/1000/Docker/music-ktv/data/cache:/data/cache         # 歌词 / 封面 / AI 伴奏轨缓存
@@ -45,6 +47,7 @@ services:
     devices:
       - /dev/dri:/dev/dri                     # 映射 Intel UHD 核显供 FFmpeg VAAPI 按需加速
     volumes:
+      - /vol3/1000/Media/link/KTV:/data/ktv:ro                  # 本地 KTV 视频优先
       - /vol3/1000/Media/link/音乐:/data/music:ro                 # 与 server 路径保持一致，供读取本地 MP3 拆伴奏
       - /vol1/1000/Docker/music-ktv/data/downloads:/data/downloads
       - /vol1/1000/Docker/music-ktv/data/cache:/data/cache

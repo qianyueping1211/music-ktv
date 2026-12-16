@@ -186,6 +186,28 @@ func (s *Store) GetSong(id string) (*model.Song, error) {
 	return &song, err
 }
 
+// Apply priority before pagination and use the path-derived ID to break ties.
+const songOrder = `(source='local_ktv' AND media_type='video') DESC,
+ (media_type='video') DESC, has_stems DESC, updated_at DESC, title ASC, id ASC`
+
+// Catalog matching needs every title and artist, including tracks beyond the first page.
+func (s *Store) CatalogSongs() ([]model.Song, error) {
+	rows, err := s.db.Query(`SELECT id,title,artist,has_stems,dual_track_mv FROM songs ORDER BY ` + songOrder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var songs []model.Song
+	for rows.Next() {
+		var song model.Song
+		if err := rows.Scan(&song.ID, &song.Title, &song.Artist, &song.HasStems, &song.DualTrackMV); err != nil {
+			return nil, err
+		}
+		songs = append(songs, song)
+	}
+	return songs, rows.Err()
+}
+
 func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.Song, int, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
@@ -224,7 +246,7 @@ func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.S
 		       duration_ms, has_cover, has_lyrics, has_stems, dual_track_mv, source, source_url,
 		       created_at, updated_at
 		FROM songs`+whereSQL+`
-		ORDER BY has_stems DESC, updated_at DESC, title ASC
+		ORDER BY `+songOrder+`
 		LIMIT ? OFFSET ?
 	`, listArgs...)
 	if err != nil {

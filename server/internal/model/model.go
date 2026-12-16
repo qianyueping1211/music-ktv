@@ -16,7 +16,7 @@ type Song struct {
 	HasLyrics   bool   `json:"has_lyrics"`
 	HasStems    bool   `json:"has_stems"`     // vocals.m4a + instrumental.m4a ready
 	DualTrackMV bool   `json:"dual_track_mv"` // video file has dual audio tracks
-	Source      string `json:"source"`        // "local", "bilibili", "youtube"
+	Source      string `json:"source"`        // "local", "local_ktv", "igeba", "bilibili", "youtube"
 	SourceURL   string `json:"source_url,omitempty"`
 	CreatedAt   int64  `json:"created_at"`
 	UpdatedAt   int64  `json:"updated_at"`

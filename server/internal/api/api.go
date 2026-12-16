@@ -749,7 +749,7 @@ func (s *Server) handleCatalogStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCatalogSingers(w http.ResponseWriter, r *http.Request) {
-	songs, _, err := s.store.ListSongs("", "", 500, 0)
+	songs, err := s.store.CatalogSongs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -778,7 +778,11 @@ func (s *Server) handleCatalogPlaylistSongs(w http.ResponseWriter, r *http.Reque
 	}
 	num := r.PathValue("id")
 	pkgType, _ := strconv.Atoi(r.URL.Query().Get("package_type"))
-	localSongs, _, _ := s.store.ListSongs("", "", 500, 0)
+	localSongs, err := s.store.CatalogSongs()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	items := s.catalog.GetPlaylistSongs(num, pkgType, localSongs)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
