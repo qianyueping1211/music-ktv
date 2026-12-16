@@ -230,7 +230,6 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 		} else if strings.Contains(lowerBase, "[youtube]") {
 			source = "youtube"
 		}
-
 	}
 	displayTitle := cleanDisplayTitle(title)
 	if language == "" && s.catalog != nil {
