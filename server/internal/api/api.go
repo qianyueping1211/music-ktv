@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
+	mux.HandleFunc("POST /api/tasks/{id}/priority", s.handleTaskPriority)
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", s.handleCancelTask)
 	mux.HandleFunc("POST /api/internal/task-callback", s.handleTaskCallback)
 
@@ -450,6 +451,27 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": tasks})
 }
 
+func (s *Server) handleTaskPriority(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Priority *bool `json:"priority"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Priority == nil {
+		writeErr(w, 400, "priority required")
+		return
+	}
+	t, err := s.store.SetTaskPriority(r.PathValue("id"), *body.Priority)
+	if err != nil {
+		writeErr(w, 500, "task storage unavailable")
+		return
+	}
+	if t == nil {
+		writeErr(w, 409, "request no longer pending")
+		return
+	}
+	s.room.BroadcastEvent("task_update", *t)
+	writeJSON(w, 200, t)
+}
+
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	jobID := r.PathValue("id")
 	if jobID == "" {
@@ -464,19 +486,15 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		Progress: 0,
 		Message:  "已取消",
 	}
-	// Preserve existing title/type if found
-	if all, err := s.store.ListTasks(50); err == nil {
-		for _, t := range all {
-			if t.ID == jobID {
-				task.Type = t.Type
-				task.Title = t.Title
-				task.SongID = t.SongID
-				task.Source = t.Source
-				break
-			}
-		}
+	changed, err := s.store.ApplyWorkerTask(&task, 0)
+	if err != nil {
+		writeErr(w, 500, "task storage unavailable")
+		return
 	}
-	_ = s.store.UpsertTask(task)
+	if !changed {
+		writeErr(w, 409, "task is no longer active")
+		return
+	}
 	s.room.BroadcastEvent("task_update", task)
 	writeJSON(w, http.StatusOK, task)
 }
@@ -518,6 +536,10 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 		Title:    body.Title,
 		Source:   body.Source,
 	}
+	// Keep the request visible until the scanner can resolve its playable song.
+	if body.Type == "download" && body.Status == "completed" {
+		task.Status, task.Progress, task.Message = "running", 99, "正在入库"
+	}
 	changed, err := s.store.ApplyWorkerTask(&task, expected)
 	if err != nil || !changed {
 		return err
@@ -532,19 +554,29 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 			}
 		}
 		if body.Type == "download" {
-			shouldQueue := task.AutoQueue
-			songID := body.SongID
 			go func() {
-				_, _ = s.scanner.ScanAfterDownload()
-				if shouldQueue && songID != "" {
-					if song, err := s.store.GetSong(songID); err == nil && song != nil {
-						addedBy := "电视云端下载"
-						if body.Source == "igeba" {
-							addedBy = "i歌霸点唱"
-						}
-						s.room.AddSong(*song, addedBy, false)
-					}
+				_, scanErr := s.scanner.ScanAfterDownload()
+				song, lookupErr := s.store.GetSong(task.SongID)
+				task.Status, task.Progress, task.Message = "completed", 100, body.Message
+				if scanErr != nil || lookupErr != nil || song == nil {
+					task.Status, task.Progress, task.Message = "failed", 0, "下载完成但入库失败，请检查曲库挂载并重新扫描"
 				}
+				// A cancellation or a newer callback invalidates this scan.
+				changed, err := s.store.ApplyWorkerTask(&task, task.UpdatedAt)
+				if err != nil {
+					log.Printf("finish download %s: %v", task.ID, err)
+				}
+				if !changed {
+					return
+				}
+				if task.Status == "completed" && task.AutoQueue {
+					addedBy := "电视云端下载"
+					if task.Source == "igeba" {
+						addedBy = "i歌霸点唱"
+					}
+					s.room.AddPreparedSong(*song, addedBy, task.Priority)
+				}
+				s.room.BroadcastEvent("task_update", task)
 				s.room.BroadcastEvent("library_updated", map[string]any{"ts": time.Now().UnixMilli()})
 			}()
 		}

@@ -95,6 +95,14 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('tasks') WHERE name='priority'`).Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	// Non-destructive column migration for existing DBs
 	_, _ = s.db.Exec(`ALTER TABLE songs ADD COLUMN language TEXT NOT NULL DEFAULT ''`)
 	return nil
@@ -272,8 +280,8 @@ func (s *Store) ListTasks(limit int) ([]model.Task, error) {
 		limit = 30
 	}
 	rows, err := s.db.Query(`
-		SELECT id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue
-		FROM tasks ORDER BY updated_at DESC LIMIT ?
+		SELECT id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue,priority
+		FROM tasks ORDER BY (status IN ('running','queued')) DESC,updated_at DESC LIMIT ?
 	`, limit)
 	if err != nil {
 		return nil, err
@@ -283,7 +291,7 @@ func (s *Store) ListTasks(limit int) ([]model.Task, error) {
 	tasks := make([]model.Task, 0)
 	for rows.Next() {
 		var t model.Task
-		if err := rows.Scan(&t.ID, &t.Type, &t.Status, &t.Progress, &t.Message, &t.SongID, &t.Title, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.AutoQueue); err != nil {
+		if err := rows.Scan(&t.ID, &t.Type, &t.Status, &t.Progress, &t.Message, &t.SongID, &t.Title, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.AutoQueue, &t.Priority); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, t)
@@ -361,7 +369,7 @@ func (s *Store) ApplyWorkerTask(t *model.Task, expected int64) (bool, error) {
 	err := s.db.QueryRow(`UPDATE tasks SET status=?,progress=?,message=?,
         song_id=COALESCE(NULLIF(?,''),song_id),title=COALESCE(NULLIF(?,''),title),
         updated_at=MAX(updated_at+1,?) WHERE id=? AND status IN ('running','queued')
-        AND (?=0 OR updated_at=?) RETURNING auto_queue,source,song_id,title`, t.Status, t.Progress, t.Message, t.SongID, t.Title, time.Now().UnixMilli(), t.ID, expected, expected).Scan(&t.AutoQueue, &t.Source, &t.SongID, &t.Title)
+        AND (?=0 OR updated_at=?) RETURNING auto_queue,priority,source,song_id,title,updated_at,type`, t.Status, t.Progress, t.Message, t.SongID, t.Title, time.Now().UnixMilli(), t.ID, expected, expected).Scan(&t.AutoQueue, &t.Priority, &t.Source, &t.SongID, &t.Title, &t.UpdatedAt, &t.Type)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -384,4 +392,14 @@ func (s *Store) QuietTasks(cutoff int64) ([]model.Task, error) {
 		result = append(result, t)
 	}
 	return result, rows.Err()
+}
+
+func (s *Store) SetTaskPriority(id string, priority bool) (*model.Task, error) {
+	var t model.Task
+	err := s.db.QueryRow(`UPDATE tasks SET priority=? WHERE id=? AND auto_queue=1 AND status IN ('running','queued')
+    RETURNING id,type,status,progress,message,song_id,title,source,created_at,updated_at,auto_queue,priority`, priority, id).Scan(&t.ID, &t.Type, &t.Status, &t.Progress, &t.Message, &t.SongID, &t.Title, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.AutoQueue, &t.Priority)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return &t, err
 }

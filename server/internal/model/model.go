@@ -48,6 +48,7 @@ type RoomState struct {
 }
 
 type Task struct {
+	Priority  bool   `json:"priority"`
 	AutoQueue bool   `json:"auto_queue"`
 	ID        string `json:"id"`
 	Type      string `json:"type"`   // "download" or "separate"

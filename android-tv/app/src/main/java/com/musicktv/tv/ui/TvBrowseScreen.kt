@@ -92,6 +92,7 @@ fun TvBrowseScreen(
     onSearchOnline: suspend (String, String) -> List<OnlineResult>,
     onDownloadOnline: (OnlineResult) -> Unit,
     onDownloadChartSong: (CatalogPlaylistSong, Boolean) -> Unit,
+    onPriorityTask: (String, Boolean) -> Unit,
     onCancelTask: (String) -> Unit,
     onTopQueue: (String) -> Unit,
     onRemoveQueue: (String) -> Unit,
@@ -373,7 +374,7 @@ fun TvBrowseScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (nextTitle != null) "下一首：$nextTitle（共 ${roomState.queue.size} 首待唱）" else "当前无待唱歌曲，选一首接力吧",
+                                        text = if (nextTitle != null) "下一首：$nextTitle（共 ${roomState.queue.size} 首待唱）" else if (activeTaskCount > 0) "$activeTaskCount 首正在准备" else "当前无待唱歌曲，选一首接力吧",
                                         color = AppleTvColors.TextSecondary,
                                         fontSize = 14.sp,
                                         maxLines = 1,
@@ -683,6 +684,7 @@ fun TvBrowseScreen(
                             current = roomState.current,
                             tasks = tasks,
                             onCancel = onCancelTask,
+                            onPriority = onPriorityTask,
                             queue = roomState.queue,
                             onTop = onTopQueue,
                             onRemove = onRemoveQueue
@@ -970,6 +972,7 @@ private fun TvQueueList(
     serverUrl: String,
     current: QueueItem?,
     tasks: List<TaskItem>,
+    onPriority: (String, Boolean) -> Unit,
     onCancel: (String) -> Unit,
     queue: List<QueueItem>,
     onTop: (String) -> Unit,
@@ -991,9 +994,10 @@ private fun TvQueueList(
     ) {
         items(active.sortedBy { it.status == "queued" }, key = { "task-" + it.id }) { task ->
             val queued = task.status == "queued"
-            val converting = task.type == "separate" || listOf("分离", "编码", "合成", "转码", "模型").any { it in task.message }
+            val converting = task.type == "separate" || listOf("分离", "编码", "合成", "转码", "模型", "封装").any { it in task.message }
             val stage = when {
                 queued -> "排队中"
+                task.progress == 99 && task.message == "正在入库" -> "入库中"
                 converting -> "转换中"
                 else -> "下载中"
             }
@@ -1013,6 +1017,10 @@ private fun TvQueueList(
                         }
                     }
                     if (!queued) Text("${task.progress}%", color = tint, fontSize = 16.sp)
+                    if (task.autoQueue) {
+                        AppleTvFocusButton(if (task.priority) "取消优先" else "优先唱",
+                            { onPriority(task.id, !task.priority) }, accent = task.priority, padding = PaddingValues(16.dp, 9.dp))
+                    }
                     AppleTvFocusButton("取消", { onCancel(task.id) }, padding = PaddingValues(18.dp, 9.dp))
                 }
             }

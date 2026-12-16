@@ -54,6 +54,8 @@ data class OnlineResult(
 )
 
 data class TaskItem(
+    val autoQueue: Boolean,
+    val priority: Boolean,
     val id: String,
     val type: String,
     val status: String,
@@ -150,6 +152,8 @@ object JsonParsers {
     )
 
     fun parseTask(obj: JSONObject): TaskItem = TaskItem(
+        autoQueue = obj.optBoolean("auto_queue", false),
+        priority = obj.optBoolean("priority", false),
         id = obj.optString("id", ""),
         type = obj.optString("type", "download"),
         status = obj.optString("status", ""),

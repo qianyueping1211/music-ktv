@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/musicktv/music-ktv/server/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,9 @@ func TestIgebaQueue(t *testing.T) {
 	post("/api/online/download", `{"source":"igeba","url":"https://example.org"}`, 400)
 	post("/api/online/download", `{"source":"igeba","url":"igeba:00502291","auto_queue":true}`, 202)
 	job := <-jobs
+	post("/api/tasks/"+job.JobID+"/priority", `{"priority":true}`, 200)
+	rm.AddSong(model.Song{ID: "current"}, "", false)
+	rm.AddSong(model.Song{ID: "waiting"}, "", false)
 	// Simulate a server restart between submitting the download and receiving the callback.
 	handler = New(store, cat, sc, nil, rm, workerclient.New(worker.URL), t.TempDir()).Handler()
 	if job.Title == "" || job.URL != "igeba:00502291" || job.Source != "igeba" {
@@ -65,8 +69,11 @@ func TestIgebaQueue(t *testing.T) {
 	post("/api/internal/task-callback", `{"job_id":"`+job.JobID+`","type":"download","status":"completed","source":"igeba","song_id":"`+scanner.SongIDFromPath(path)+`"}`, 200)
 	for i := 0; i < 200; i++ {
 		state := rm.State()
-		if state.Current != nil {
-			song := state.Current.Song
+		if len(state.Queue) == 2 {
+			if state.Current.Song.ID != "current" || state.Queue[1].Song.ID != "waiting" {
+				t.Fatal(state)
+			}
+			song := state.Queue[0].Song
 			if !state.IsPlaying || song.Source != "igeba" || !song.DualTrackMV || song.Title != job.Title {
 				t.Fatal(song)
 			}

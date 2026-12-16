@@ -150,6 +150,14 @@ func (m *Manager) BroadcastEvent(eventType string, data any) {
 }
 
 func (m *Manager) AddSong(song model.Song, addedBy string, playNow bool) model.RoomState {
+	return m.addSong(song, addedBy, playNow, false)
+}
+
+func (m *Manager) AddPreparedSong(song model.Song, addedBy string, priority bool) model.RoomState {
+	return m.addSong(song, addedBy, false, priority)
+}
+
+func (m *Manager) addSong(song model.Song, addedBy string, playNow, priority bool) model.RoomState {
 	m.mu.Lock()
 	item := model.QueueItem{
 		QueueID: newID(),
@@ -163,6 +171,8 @@ func (m *Manager) AddSong(song model.Song, addedBy string, playNow bool) model.R
 		m.state.PositionMs = 0
 		m.state.DurationMs = song.DurationMs
 		m.applyDefaultAudioModeLocked(&song)
+	} else if priority {
+		m.state.Queue = append([]model.QueueItem{item}, m.state.Queue...)
 	} else {
 		m.state.Queue = append(m.state.Queue, item)
 	}

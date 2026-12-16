@@ -395,6 +395,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
+                        onPriorityTask = { id, priority ->
+                            lifecycleScope.launch {
+                                if (!client.setTaskPriority(id, priority)) client.showVoiceBanner("任务已变化，请在歌单中重新选择")
+                                client.refreshTasks()
+                            }
+                        },
                         onCancelTask = { tid ->
                             lifecycleScope.launch {
                                 client.cancelTask(tid)

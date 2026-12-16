@@ -115,7 +115,7 @@ class ServerClient(private val scope: CoroutineScope) {
                                 val cur = _tasks.value.filterNot { it.id == updated.id }
                                 _tasks.value = (listOf(updated) + cur).take(60)
                                 if (updated.status == "completed") {
-                                    _voiceBanner.value = "下载入库完成：${updated.title}"
+                                    _voiceBanner.value = if (updated.type == "separate") "伴奏已就绪 · ${updated.title}" else "已入库 · ${updated.title}"
                                 } else if (updated.status == "failed") {
                                     _voiceBanner.value = "任务失败：${updated.title}"
                                 }
@@ -254,6 +254,14 @@ class ServerClient(private val scope: CoroutineScope) {
                 _tasks.value = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseTask) }.take(60)
             }
         }
+    }
+
+    suspend fun setTaskPriority(taskId: String, priority: Boolean): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("priority", priority).toString().toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/tasks/$taskId/priority").post(body).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 
     suspend fun cancelTask(taskId: String) = withContext(Dispatchers.IO) {
