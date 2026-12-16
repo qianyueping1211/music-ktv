@@ -20,6 +20,8 @@ function fresh() {
 adb shell wm size
 adb shell wm density
 sleep 5
+snap coldhome
+fresh
 snap home
 key 20
 snap category
@@ -31,6 +33,11 @@ key 20
 snap down
 key 4
 snap restored
+key 22
+key 23
+snap detail2
+key 4
+snap restored2
 key 4
 snap homeagain
 fresh
@@ -42,6 +49,8 @@ key 22
 snap artistfocus
 key 23
 snap artistdetail
+key 20
+snap artistdown
 key 4
 snap artistreturn
 key 4
