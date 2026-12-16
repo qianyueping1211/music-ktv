@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -199,7 +200,7 @@ fun AppleTvFocusButton(
  */
 @Composable
 fun AppleTvSidebarItem(
-    icon: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     selected: Boolean,
     badge: String? = null,
@@ -243,7 +244,7 @@ fun AppleTvSidebarItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -251,11 +252,11 @@ fun AppleTvSidebarItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(text = icon, fontSize = 20.sp)
+                androidx.compose.material3.Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(20.dp))
                 Text(
                     text = label, maxLines = 1,
                     color = fgColor,
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
                 )
             }

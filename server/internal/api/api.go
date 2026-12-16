@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -26,28 +25,25 @@ import (
 )
 
 type Server struct {
-	store     *db.Store
-	catalog   *catalog.Service
-	scanner   *scanner.Scanner
-	lyrics    *lyrics.Service
-	room      *room.Manager
-	worker    *workerclient.Client
-	cacheDir  string
-	upgrader  websocket.Upgrader
-	autoQMu   sync.Mutex
-	autoQueue map[string]bool
+	store    *db.Store
+	catalog  *catalog.Service
+	scanner  *scanner.Scanner
+	lyrics   *lyrics.Service
+	room     *room.Manager
+	worker   *workerclient.Client
+	cacheDir string
+	upgrader websocket.Upgrader
 }
 
 func New(store *db.Store, cat *catalog.Service, sc *scanner.Scanner, ly *lyrics.Service, rm *room.Manager, wk *workerclient.Client, cacheDir string) *Server {
 	return &Server{
-		store:     store,
-		catalog:   cat,
-		scanner:   sc,
-		lyrics:    ly,
-		room:      rm,
-		worker:    wk,
-		cacheDir:  cacheDir,
-		autoQueue: make(map[string]bool),
+		store:    store,
+		catalog:  cat,
+		scanner:  sc,
+		lyrics:   ly,
+		room:     rm,
+		worker:   wk,
+		cacheDir: cacheDir,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -357,19 +353,15 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		autoSep = *body.AutoSeparate
 	}
 	jobID := newJobID()
-	if body.AutoQueue {
-		s.autoQMu.Lock()
-		s.autoQueue[jobID] = true
-		s.autoQMu.Unlock()
-	}
 	task := model.Task{
-		ID:       jobID,
-		Type:     "download",
-		Status:   "queued",
-		Progress: 0,
-		Message:  "等待下载",
-		Title:    body.Title,
-		Source:   body.Source,
+		AutoQueue: body.AutoQueue,
+		ID:        jobID,
+		Type:      "download",
+		Status:    "queued",
+		Progress:  0,
+		Message:   "等待下载",
+		Title:     body.Title,
+		Source:    body.Source,
 	}
 	_ = s.store.UpsertTask(task)
 	s.room.BroadcastEvent("task_update", task)
@@ -393,9 +385,6 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		Proxy:        proxy,
 	})
 	if err != nil {
-		s.autoQMu.Lock()
-		delete(s.autoQueue, jobID)
-		s.autoQMu.Unlock()
 		task.Status = "failed"
 		task.Message = err.Error()
 		_ = s.store.UpsertTask(task)
@@ -529,17 +518,12 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 		Title:    body.Title,
 		Source:   body.Source,
 	}
-	changed, err := s.store.ApplyWorkerTask(task, expected)
+	changed, err := s.store.ApplyWorkerTask(&task, expected)
 	if err != nil || !changed {
 		return err
 	}
 	s.room.BroadcastEvent("task_update", task)
 
-	if body.Status == "failed" || body.Status == "cancelled" {
-		s.autoQMu.Lock()
-		delete(s.autoQueue, body.JobID)
-		s.autoQMu.Unlock()
-	}
 	if body.Status == "completed" {
 		if body.Type == "separate" && body.SongID != "" {
 			_ = s.store.SetSongStems(body.SongID, body.HasStems, body.DualTrackMV)
@@ -548,14 +532,10 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 			}
 		}
 		if body.Type == "download" {
-			s.autoQMu.Lock()
-			shouldQueue := s.autoQueue[body.JobID]
-			delete(s.autoQueue, body.JobID)
-			s.autoQMu.Unlock()
-
+			shouldQueue := task.AutoQueue
 			songID := body.SongID
 			go func() {
-				_, _ = s.scanner.ScanAll()
+				_, _ = s.scanner.ScanAfterDownload()
 				if shouldQueue && songID != "" {
 					if song, err := s.store.GetSong(songID); err == nil && song != nil {
 						addedBy := "电视云端下载"

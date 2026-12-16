@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
@@ -73,6 +75,7 @@ import com.musicktv.tv.model.TaskItem
 @Composable
 fun TvBrowseScreen(
     initialTab: String,
+    onTabChange: (String) -> Unit,
     serverUrl: String,
     songs: List<Song>,
     singers: List<SingerItem>,
@@ -97,6 +100,9 @@ fun TvBrowseScreen(
     onChangeServer: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(initialTab) } // "library", "singers", "charts", "online", "queue"
+    LaunchedEffect(activeTab) { onTabChange(activeTab) }
+    val singerGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val chartGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var selectedLetter by remember { mutableStateOf("全部") }
     var selectedLang by remember { mutableStateOf("全部") }
     var selectedArtistFilter by remember { mutableStateOf<String?>(null) }
@@ -110,14 +116,37 @@ fun TvBrowseScreen(
     var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
     var searchingOnline by remember { mutableStateOf(false) }
 
+    var searched by remember { mutableStateOf(false) }
+    val featured = remember(playlists) {
+        val names = listOf("热歌榜", "情歌对唱榜", "经典老歌榜", "新歌榜")
+        val ranks = playlists.filter { it.packageType == 4 }
+        (names.mapNotNull { name -> ranks.find { it.name.startsWith(name) } } + ranks + playlists)
+            .distinctBy { it.packageType to it.number }.take(4)
+    }
+    var pick by remember(featured) { mutableStateOf(0) }
+    var suggestions by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
+    var loadingSuggestions by remember { mutableStateOf(false) }
+    LaunchedEffect(featured, pick, activeTab) {
+        if (activeTab == "online") {
+            val chart = featured.getOrNull(pick) ?: return@LaunchedEffect
+            loadingSuggestions = true
+            suggestions = onLoadPlaylistSongs(chart.number, chart.packageType)
+            loadingSuggestions = false
+        }
+    }
+    BackHandler(activeTab == "online" && (onlineQuery.isNotEmpty() || searched)) {
+        onlineQuery = ""
+        onlineResults = emptyList()
+        searched = false
+    }
     val activeTaskCount = remember(tasks) { tasks.count { it.status == "queued" || it.status == "running" } }
     val mobileUrl = "$serverUrl/m/"
     val sidebarQr = remember(mobileUrl) { generateQrBitmap(mobileUrl, 180) }
     var searchRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
     val initialFocus = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
-    var searched by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
     LaunchedEffect(searchRequest, onlineSource, onlineQuery) {
         val request = searchRequest
@@ -132,7 +161,7 @@ fun TvBrowseScreen(
         searchRequest = null
     }
     BackHandler(activeTab == "charts" && activeChart != null) { activeChart = null }
-    BackHandler(activeTab == "library" && selectedArtistFilter != null) {
+    BackHandler(activeTab == "singers" && selectedArtistFilter != null) {
         selectedArtistFilter = null
         activeTab = "singers"
     }
@@ -144,10 +173,10 @@ fun TvBrowseScreen(
     val letters = remember { listOf("全部") + ('A'..'Z').map { it.toString() } }
     val langs = remember { listOf("全部", "国语", "粤语", "英语") }
 
-    val filteredSongs = remember(songs, selectedLetter, selectedLang, selectedArtistFilter, query) {
+    val filteredSongs = remember(activeTab, songs, selectedLetter, selectedLang, selectedArtistFilter, query) {
         val phrase = query.trim()
         songs.filter { s ->
-            val artistOk = selectedArtistFilter == null || s.artist.equals(selectedArtistFilter, ignoreCase = true)
+            val artistOk = activeTab != "singers" || selectedArtistFilter == null || s.artist.equals(selectedArtistFilter, ignoreCase = true)
             val langOk = selectedLang == "全部" || s.language.contains(selectedLang, ignoreCase = true)
             val letterOk = selectedLetter == "全部" ||
                 s.initials.startsWith(selectedLetter, ignoreCase = true) ||
@@ -168,12 +197,12 @@ fun TvBrowseScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(24.dp),
-            horizontalArrangement = Arrangement.spacedBy(26.dp)
+            horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             // ===== LEFT: Authentic tvOS 18 Frosted Glass Sidebar =====
             AppleGlassCard(
                 modifier = Modifier
-                    .width(248.dp)
+                    .width(224.dp)
                     .fillMaxHeight(),
                 cornerRadius = 26.dp,
                 fillColor = AppleTvColors.SidebarGlass
@@ -185,12 +214,12 @@ fun TvBrowseScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         RoomMark()
                         Spacer(Modifier.height(2.dp))
                         AppleTvSidebarItem(
-                            icon = "🎵",
-                            label = "点歌台",
+                            icon = Icons.Filled.Home,
+                            label = "本地曲库",
                             selected = activeTab == "library",
                             modifier = if (initialTab == "library") Modifier.focusRequester(initialFocus) else Modifier,
                             badge = if (songs.isNotEmpty()) "${songs.size}" else null,
@@ -201,16 +230,16 @@ fun TvBrowseScreen(
                             }
                         )
                         AppleTvSidebarItem(
-                            icon = "🎤",
+                            icon = Icons.Filled.Person,
                             label = "歌手点歌",
                             selected = activeTab == "singers",
                             modifier = if (initialTab == "singers") Modifier.focusRequester(initialFocus) else Modifier,
                             badge = if (singers.isNotEmpty()) "${singers.size}" else null,
-                            onClick = { activeTab = "singers" }
+                            onClick = { selectedArtistFilter = null; activeTab = "singers" }
                         )
                         AppleTvSidebarItem(
-                            icon = "🏆",
-                            label = "KTV 榜单",
+                            icon = Icons.Filled.Star,
+                            label = "精选榜单",
                             selected = activeTab == "charts",
                             modifier = if (initialTab == "charts") Modifier.focusRequester(initialFocus) else Modifier,
                             badge = if (playlists.isNotEmpty()) "${playlists.size}" else null,
@@ -220,19 +249,18 @@ fun TvBrowseScreen(
                             }
                         )
                         AppleTvSidebarItem(
-                            icon = "☁️",
-                            label = "云端搜歌",
+                            icon = Icons.Filled.Search,
+                            label = "云端点歌",
                             selected = activeTab == "online",
                             modifier = if (initialTab == "online") Modifier.focusRequester(initialFocus) else Modifier,
-                            badge = if (activeTaskCount > 0) "$activeTaskCount" else null,
                             onClick = { activeTab = "online" }
                         )
                         AppleTvSidebarItem(
-                            icon = "📋",
+                            icon = Icons.Filled.List,
                             label = "已点歌单",
                             selected = activeTab == "queue",
                             modifier = if (initialTab == "queue") Modifier.focusRequester(initialFocus) else Modifier,
-                            badge = if (roomState.queue.isNotEmpty()) "${roomState.queue.size}" else null,
+                            badge = total.takeIf { it > 0 }?.toString(),
                             onClick = { activeTab = "queue" }
                         )
                     }
@@ -243,7 +271,7 @@ fun TvBrowseScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AppleTvFocusButton(
-                            text = if (isListening) "⏹ 结束聆听" else "🎙️ 语音点歌",
+                            text = if (isListening) "结束聆听" else "语音点歌",
                             accent = true,
                             fontSize = 16.sp,
                             padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -271,7 +299,7 @@ fun TvBrowseScreen(
                                 )
                                 Column {
                                     Text("手机扫码点歌", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("免装 App 同步控场", color = AppleTvColors.TextMuted, fontSize = 11.sp)
+                                    Text("同一 Wi-Fi", color = AppleTvColors.TextMuted, fontSize = 11.sp)
                                 }
                             }
                         }
@@ -287,7 +315,7 @@ fun TvBrowseScreen(
                                 onClick = onRefresh
                             )
                             AppleTvFocusButton(
-                                text = "换 NAS",
+                                text = "设置",
                                 fontSize = 13.sp,
                                 padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f),
@@ -365,7 +393,7 @@ fun TvBrowseScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                when (activeTab) {
+                when (if (activeTab == "singers" && selectedArtistFilter != null) "library" else activeTab) {
                     "library" -> {
                         // Local search is scoped to the current singer, language and initial.
                         Row(
@@ -456,9 +484,10 @@ fun TvBrowseScreen(
                             }
                         } else {
                             LazyVerticalGrid(
+                                state = singerGrid,
                                 columns = GridCells.Fixed(4),
                                 horizontalArrangement = Arrangement.spacedBy(24.dp),
-                                verticalArrangement = Arrangement.spacedBy(26.dp),
+                                verticalArrangement = Arrangement.spacedBy(22.dp),
                                 contentPadding = PaddingValues(top = 6.dp, bottom = 32.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
@@ -470,7 +499,6 @@ fun TvBrowseScreen(
                                             selectedArtistFilter = singer.name
                                             selectedLetter = "全部"
                                             selectedLang = "全部"
-                                            activeTab = "library"
                                         }
                                     )
                                 }
@@ -498,6 +526,7 @@ fun TvBrowseScreen(
                                 }
                             } else {
                                 LazyVerticalGrid(
+                                state = chartGrid,
                                     columns = GridCells.Fixed(2),
                                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -611,153 +640,39 @@ fun TvBrowseScreen(
                     }
 
                     "online" -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = onlineQuery,
-                                    onValueChange = { onlineQuery = it; onlineResults = emptyList(); searched = false },
-                                    singleLine = true,
-                                    placeholder = { Text("输入歌名、歌手或拼音首字母搜云端 MV", color = AppleTvColors.TextSecondary) },
-                                    modifier = Modifier.weight(1f),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedBorderColor = Color.White,
-                                        unfocusedBorderColor = AppleTvColors.GlassBorder
-                                    )
-                                )
-                                AppleTvFocusButton(
-                                    text = if (onlineSource == "igeba") "歌源 · i歌霸" else "歌源 · B站",
-                                    fontSize = 15.sp,
-                                    padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                    onClick = {
-                                        onlineSource = if (onlineSource == "igeba") "bilibili" else "igeba"
-                                        onlineResults = emptyList()
-                                        searched = false
-                                    }
-                                )
-                                AppleTvFocusButton(
-                                    text = if (searchingOnline) "搜索中..." else "搜索",
-                                    accent = true,
-                                    fontSize = 16.sp,
-                                    padding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
-                                    onClick = {
-                                        if (!searchingOnline && onlineQuery.isNotBlank()) {
-                                            onlineResults = emptyList()
-                                            searchRequest = onlineSource to onlineQuery
-                                        }
-                                    }
-                                )
-                            }
-
-                            val visibleTasks = tasks.filter { it.status in listOf("queued", "running", "failed") }.take(2)
-                            if (visibleTasks.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                AppleGlassCard(cornerRadius = 18.dp, fillColor = Color(0xBB161622)) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        visibleTasks.forEach { t ->
-                                            val running = t.status == "queued" || t.status == "running"
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "${t.title.ifBlank { t.type }}  ·  ${t.message} ${if (running) "(${t.progress}%)" else ""}",
-                                                        color = Color.White,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Spacer(modifier = Modifier.height(5.dp))
-                                                    val frac = (t.progress.coerceIn(0, 100) / 100f)
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth(0.92f)
-                                                            .height(4.dp)
-                                                            .clip(RoundedCornerShape(99.dp))
-                                                            .background(Color(0x33FFFFFF))
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth(if (t.status == "completed") 1f else frac)
-                                                                .height(4.dp)
-                                                                .background(if (t.status == "completed") AppleTvColors.AppleGreen else AppleTvColors.AppleRed)
-                                                        )
-                                                    }
-                                                }
-                                                if (running) {
-                                                    AppleTvFocusButton(
-                                                        text = "取消",
-                                                        fontSize = 14.sp,
-                                                        padding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                                                        onClick = { onCancelTask(t.id) }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            if (onlineResults.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (searchingOnline) "正在搜索云端曲库..." else if (searched) "未找到歌曲，请换个关键词或检查歌源" else "输入歌名或歌手，也可从榜单直接点唱",
-                                        color = AppleTvColors.TextSecondary,
-                                        fontSize = 20.sp
-                                    )
-                                }
-                            } else if (onlineSource == "igeba") {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(onlineResults, key = { it.id }) { song ->
-                                        Row(Modifier.fillMaxWidth().background(AppleTvColors.GlassFill, RoundedCornerShape(16.dp))
-                                            .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(song.title, Modifier.weight(1.4f), color = Color.White, fontSize = 19.sp,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                                            Text(song.uploader, Modifier.weight(1f), color = AppleTvColors.TextSecondary,
-                                                fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("%d:%02d".format(song.duration / 60, song.duration % 60), color = AppleTvColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 18.dp))
-                                            AppleTvFocusButton("下载并点唱", { onDownloadOnline(song) }, padding = PaddingValues(16.dp, 9.dp))
-                                        }
-                                    }
-                                }
-                            } else {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(3),
-                                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                                    contentPadding = PaddingValues(bottom = 32.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    items(onlineResults, key = { it.id }) { item ->
-                                        AppleOnlineVideoCard(
-                                            item = item,
-                                            onClick = { onDownloadOnline(item) }
-                                        )
-                                    }
-                                }
-                            }
+                        fun clearSearch() {
+                            onlineResults = emptyList()
+                            searched = false
+                            searchRequest = null
                         }
+                        fun submit(term: String) {
+                            if (term.isBlank()) return
+                            onlineQuery = term
+                            onlineResults = emptyList()
+                            searchRequest = onlineSource to term
+                        }
+                        CloudStage(
+                            source = onlineSource, query = onlineQuery, results = onlineResults,
+                            searching = searchingOnline, searched = searched, charts = featured,
+                            index = pick, songs = suggestions, loading = loadingSuggestions,
+                            singers = singers, tasks = tasks, playing = curSong != null,
+                            onText = { onlineQuery = it; clearSearch() },
+                            onSource = { onlineSource = it; clearSearch() },
+                            onSearch = ::submit, onChart = { pick = it },
+                            onSong = { song ->
+                                when {
+                                    song.localSongId.isNotBlank() -> onPickSongId(song.localSongId, song.title)
+                                    onlineSource == "igeba" -> onDownloadChartSong(song, true)
+                                    else -> submit("${song.artist} ${song.title}".trim())
+                                }
+                            },
+                            onDownload = onDownloadOnline
+                        )
                     }
 
                     "queue" -> {
                         Text(
-                            text = "已点歌单（${roomState.queue.size} 首待唱）",
+                            text = "已点歌单   $total 首   ·   ${roomState.queue.size} 首待唱   ·   ${activeTaskCount} 首处理中",
                             color = Color.White,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold
@@ -766,6 +681,8 @@ fun TvBrowseScreen(
                         TvQueueList(
                             serverUrl = serverUrl,
                             current = roomState.current,
+                            tasks = tasks,
+                            onCancel = onCancelTask,
                             queue = roomState.queue,
                             onTop = onTopQueue,
                             onRemove = onRemoveQueue
@@ -905,72 +822,6 @@ private fun AppleKtvSongRowCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AppleOnlineVideoCard(
-    item: OnlineResult,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1.0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "onlineCardScale"
-    )
-    Column(
-        modifier = Modifier
-            .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 10f),
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0x551C1C24),
-            border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else AppleTvColors.GlassBorder),
-            shadowElevation = if (focused) 20.dp else 6.dp
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (item.thumbnail.isNotBlank()) {
-                    AsyncImage(
-                        model = item.thumbnail,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AppleTvColors.AppleRed)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("下载并点唱", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = item.title,
-            color = if (focused) Color.White else AppleTvColors.TextPrimary,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = item.uploader,
-            color = AppleTvColors.TextSecondary,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -1118,11 +969,15 @@ private fun AppleChartCard(
 private fun TvQueueList(
     serverUrl: String,
     current: QueueItem?,
+    tasks: List<TaskItem>,
+    onCancel: (String) -> Unit,
     queue: List<QueueItem>,
     onTop: (String) -> Unit,
     onRemove: (String) -> Unit
 ) {
-    if (current == null && queue.isEmpty()) {
+    val active = tasks.filter { it.status == "running" || it.status == "queued" }
+    val failed = tasks.distinctBy { it.title }.filter { it.status == "failed" }.take(3)
+    if (current == null && queue.isEmpty() && active.isEmpty() && failed.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("当前队列为空，去「点歌台」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
         }
@@ -1134,6 +989,34 @@ private fun TvQueueList(
         contentPadding = PaddingValues(bottom = 32.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        items(active.sortedBy { it.status == "queued" }, key = { "task-" + it.id }) { task ->
+            val queued = task.status == "queued"
+            val converting = task.type == "separate" || listOf("分离", "编码", "合成", "转码", "模型").any { it in task.message }
+            val stage = when {
+                queued -> "排队中"
+                converting -> "转换中"
+                else -> "下载中"
+            }
+            val tint = if (converting) AppleTvColors.Champagne else Color(0xFF80CCFF)
+            AppleGlassCard(cornerRadius = 18.dp) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(stage, color = tint, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(task.title, color = Color.White, fontSize = 19.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(task.message, color = AppleTvColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
+                        if (!queued) {
+                            Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = .15f))) {
+                                Box(Modifier.fillMaxWidth(task.progress.coerceIn(0, 100) / 100f).height(4.dp).background(tint))
+                            }
+                        }
+                    }
+                    if (!queued) Text("${task.progress}%", color = tint, fontSize = 16.sp)
+                    AppleTvFocusButton("取消", { onCancel(task.id) }, padding = PaddingValues(18.dp, 9.dp))
+                }
+            }
+        }
         itemsIndexed(queue, key = { _, it -> it.queueId }) { idx, item ->
             val coverUrl = if (item.song.hasCover) "$serverUrl/api/covers/${item.song.id}" else null
             AppleGlassCard(cornerRadius = 18.dp) {
@@ -1174,7 +1057,7 @@ private fun TvQueueList(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (idx > 0) {
                             AppleTvFocusButton(
-                                text = "设为下一首",
+                                text = "优先唱",
                                 accent = true,
                                 fontSize = 15.sp,
                                 padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
@@ -1190,6 +1073,10 @@ private fun TvQueueList(
                     }
                 }
             }
+        }
+        items(failed, key = { "failed-" + it.id }) { task ->
+            Text("处理失败 · ${task.title}    ${task.message}", color = Color(0xFFFFA3AE),
+                fontSize = 15.sp, modifier = Modifier.padding(12.dp), maxLines = 2)
         }
     }
 }

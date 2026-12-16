@@ -40,6 +40,7 @@ type Scanner struct {
 	musicDir     string
 	downloadsDir string
 	cacheDir     string
+	scanLock     sync.Mutex
 	mu           sync.Mutex
 	scanning     bool
 }
@@ -61,11 +62,21 @@ func (s *Scanner) IsScanning() bool {
 }
 
 func (s *Scanner) ScanAll() (int, error) {
-	s.mu.Lock()
-	if s.scanning {
-		s.mu.Unlock()
+	if !s.scanLock.TryLock() {
 		return 0, nil
 	}
+	return s.scanLocked()
+}
+
+// A scan already in progress may have passed the download directory.
+func (s *Scanner) ScanAfterDownload() (int, error) {
+	s.scanLock.Lock()
+	return s.scanLocked()
+}
+
+func (s *Scanner) scanLocked() (int, error) {
+	defer s.scanLock.Unlock()
+	s.mu.Lock()
 	s.scanning = true
 	s.mu.Unlock()
 

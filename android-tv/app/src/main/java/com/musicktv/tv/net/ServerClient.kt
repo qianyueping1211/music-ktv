@@ -113,7 +113,7 @@ class ServerClient(private val scope: CoroutineScope) {
                             val updated = JsonParsers.parseTask(d)
                             if (updated.id.isNotBlank()) {
                                 val cur = _tasks.value.filterNot { it.id == updated.id }
-                                _tasks.value = (listOf(updated) + cur).take(15)
+                                _tasks.value = (listOf(updated) + cur).take(60)
                                 if (updated.status == "completed") {
                                     _voiceBanner.value = "下载入库完成：${updated.title}"
                                 } else if (updated.status == "failed") {
@@ -251,7 +251,7 @@ class ServerClient(private val scope: CoroutineScope) {
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use
                 val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@use
-                _tasks.value = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseTask) }.take(15)
+                _tasks.value = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseTask) }.take(60)
             }
         }
     }

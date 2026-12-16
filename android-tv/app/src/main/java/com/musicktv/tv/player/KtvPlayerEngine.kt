@@ -77,13 +77,23 @@ class KtvPlayerEngine(
                 onError(error.localizedMessage ?: "媒体解码失败 (${error.errorCodeName})")
             }
         })
+        vocalPlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (currentSongIsVideo && usingDualAudioStems) {
+                    usingDualAudioStems = false
+                    applyAudioProcessorState()
+                } else {
+                    onError(error.localizedMessage ?: "分轨音频播放失败")
+                }
+            }
+        })
     }
 
     fun loadSong(baseUrl: String, song: Song, playWhenReady: Boolean) {
         currentSongId = song.id
         currentSongIsVideo = song.mediaType == "video"
         detectedMultiAudioTracks = currentSongIsVideo && song.dualTrackMv
-        usingDualAudioStems = song.mediaType == "audio" && song.hasStems
+        usingDualAudioStems = song.hasStems && !detectedMultiAudioTracks
 
         primaryPlayer.stop()
         vocalPlayer.stop()
@@ -97,8 +107,9 @@ class KtvPlayerEngine(
             .build()
 
         if (usingDualAudioStems) {
-            primaryPlayer.setMediaItem(MediaItem.fromUri("$baseUrl/api/media/${song.id}/instrumental"))
-            vocalPlayer.setMediaItem(MediaItem.fromUri("$baseUrl/api/media/${song.id}/vocals"))
+            val media = "$baseUrl/api/media/${song.id}"
+            primaryPlayer.setMediaItem(MediaItem.fromUri(if (currentSongIsVideo) media else "$media/instrumental"))
+            vocalPlayer.setMediaItem(MediaItem.fromUri(if (currentSongIsVideo) "$media/instrumental" else "$media/vocals"))
             primaryPlayer.prepare()
             vocalPlayer.prepare()
             primaryPlayer.playWhenReady = playWhenReady
@@ -173,7 +184,13 @@ class KtvPlayerEngine(
 
         if (usingDualAudioStems) {
             vocalCanceller.vocalMix = 1.0f
-            vocalPlayer.volume = masterVolume * vocalVolume
+            if (currentSongIsVideo) {
+                // Keep the video running and crossfade its original mix with the separated backing track.
+                primaryPlayer.volume = masterVolume * vocalVolume
+                vocalPlayer.volume = masterVolume * (1f - vocalVolume)
+            } else {
+                vocalPlayer.volume = masterVolume * vocalVolume
+            }
         } else if (detectedMultiAudioTracks) {
             vocalCanceller.vocalMix = 1.0f
         } else {

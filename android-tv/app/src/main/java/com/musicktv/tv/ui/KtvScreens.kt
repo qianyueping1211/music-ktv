@@ -180,26 +180,17 @@ fun KtvPlayerScreen(
     durationMs: Long,
     engine: KtvPlayerEngine,
     showControls: Boolean,
-    showQr: Boolean,
-    isListening: Boolean,
-    voiceBanner: String?,
-    onBrowseSongs: () -> Unit,
+    pendingCount: Int,
     onQueue: () -> Unit,
-    onVoiceClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onReplay: () -> Unit,
     onNext: () -> Unit,
     onCycleAudioMode: () -> Unit,
-    onCycleChannelMode: () -> Unit,
-    onStepPitch: (Int) -> Unit,
-    onToggleQr: () -> Unit,
-    onChangeServer: () -> Unit
+    onStepPitch: (Int) -> Unit
 ) {
     val current = roomState.current ?: return
     val song = current.song
     val coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null
-    val mobileUrl = "$serverUrl/m/"
-    val miniQr = remember(mobileUrl, showQr) { if (showQr) generateQrBitmap(mobileUrl, 320) else null }
     var intro by remember(current.queueId) { mutableStateOf(true) }
     LaunchedEffect(current.queueId) {
         delay(5500)
@@ -235,8 +226,7 @@ fun KtvPlayerScreen(
                 lyrics = lyrics,
                 positionMs = positionMs,
                 songTitle = song.title,
-                songArtist = song.artist.ifBlank { "未知歌手" },
-                controls = showControls, qrVisible = showQr
+                songArtist = song.artist.ifBlank { "未知歌手" }
             )
         }
 
@@ -253,9 +243,9 @@ fun KtvPlayerScreen(
             else -> ""
         }
         val ending = nextSong != null && durationMs - positionMs in 1L..12000L
-        AnimatedVisibility(visible = song.mediaType != "video" || intro || ending || showControls || !roomState.isPlaying,
+        AnimatedVisibility(visible = !showControls && (song.mediaType != "video" || intro || ending || !roomState.isPlaying),
             enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = if (showQr) 165.dp else 32.dp, top = 20.dp),
+            Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 AppleGlassCard(Modifier.weight(1.65f), cornerRadius = 24.dp, fillColor = Color(0xCC111119)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -268,7 +258,7 @@ fun KtvPlayerScreen(
                     }
                 }
                 AppleGlassCard(Modifier.weight(1f), cornerRadius = 24.dp, fillColor = Color(0xCC111119)) {
-                    Text(if (nextSong != null) "下一首  ${nextSong.title}" else "按 ↑ 控制播放 · 返回点歌",
+                    Text(if (nextSong != null) "下一首  ${nextSong.title}" else "确定键控制播放 · 返回键点歌",
                         color = if (ending) AppleTvColors.Champagne else Color.White,
                         fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp))
@@ -276,43 +266,6 @@ fun KtvPlayerScreen(
             }
         }
 
-        // Top-center Apple TV Siri-style Voice Feedback Banner
-        VoiceBannerOverlay(banner = voiceBanner, isListening = isListening)
-
-        // Keep the bottom of the MV clear for embedded subtitles.
-        if (showQr && miniQr != null) {
-            AppleGlassCard(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 26.dp, top = 20.dp),
-                cornerRadius = 18.dp,
-                fillColor = Color(0x9912121A)
-            ) {
-                Column(
-                    modifier = Modifier.padding(9.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        bitmap = miniQr,
-                        contentDescription = "扫码点歌",
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White)
-                            .padding(4.dp)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "扫码点歌",
-                        color = AppleTvColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        // Ultra-thin edge progress line (non-intrusive cinema style)
         if (!showControls && durationMs > 0L) {
             val frac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             Box(
@@ -331,126 +284,32 @@ fun KtvPlayerScreen(
             }
         }
 
-        // Two-tier uncrowded Apple TV Glass Control Dock (auto-hides after 10s)
-        AnimatedVisibility(
-            visible = showControls,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp)
-        ) {
+        if (showControls) {
             val playFocus = remember { FocusRequester() }
             LaunchedEffect(Unit) { playFocus.requestFocus() }
-            val chText = when (roomState.channelMode) {
-                "left" -> "声道：左"
-                "right" -> "声道：右"
-                "swap_track" -> "声道：反相"
-                else -> "声道：自动"
+            val pitch = roomState.pitchSemitones
+            val tone = when {
+                pitch > 0 -> "升调 +$pitch"
+                pitch < 0 -> "降调 $pitch"
+                else -> "原调"
             }
-            val pitchText = when {
-                roomState.pitchSemitones > 0 -> "升 ${roomState.pitchSemitones} 调"
-                roomState.pitchSemitones < 0 -> "降 ${-roomState.pitchSemitones} 调"
-                else -> "原调 0"
-            }
-
-            AppleGlassCard(cornerRadius = 28.dp, fillColor = Color(0xDC14141E)) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Primary playback actions
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppleTvFocusButton(
-                            text = "点歌台",
-                            accent = true,
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-                            onClick = onBrowseSongs
-                        )
-                        AppleTvFocusButton(
-                            text = if (roomState.isPlaying) "暂停" else "继续",
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
-                            modifier = Modifier.focusRequester(playFocus),
-                            onClick = onTogglePlay
-                        )
-                        AppleTvFocusButton("已点 ${roomState.queue.size}", onQueue,
-                            fontSize = 17.sp, padding = PaddingValues(16.dp, 12.dp))
-                        AppleTvFocusButton(
-                            text = "重唱",
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
-                            onClick = onReplay
-                        )
-                        AppleTvFocusButton(
-                            text = "切歌",
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
-                            onClick = onNext
-                        )
-                        AppleTvFocusButton(
-                            text = "声轨 · $modeLabel",
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
-                            onClick = onCycleAudioMode
-                        )
-                        AppleTvFocusButton(
-                            text = if (isListening) "⏹ 结束" else "🎙️ 语音",
-                            accent = isListening,
-                            fontSize = 17.sp,
-                            padding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
-                            onClick = onVoiceClick
-                        )
-                    }
-
-                    // Row 2: Secondary Audio Tuning & Display Controls
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppleTvFocusButton(
-                            text = "♭ 降调",
-                            fontSize = 14.sp,
-                            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            onClick = { onStepPitch(-1) }
-                        )
-                        AppleTvFocusButton(
-                            text = pitchText,
-                            fontSize = 14.sp,
-                            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            onClick = { onStepPitch(-roomState.pitchSemitones) }
-                        )
-                        AppleTvFocusButton(
-                            text = "♯ 升调",
-                            fontSize = 14.sp,
-                            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            onClick = { onStepPitch(1) }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        AppleTvFocusButton(
-                            text = chText,
-                            fontSize = 14.sp,
-                            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            onClick = onCycleChannelMode
-                        )
-                        AppleTvFocusButton(
-                            text = if (showQr) "隐藏二维码" else "显示二维码",
-                            fontSize = 14.sp,
-                            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            onClick = onToggleQr
-                        )
-                        Text(
-                            text = "${fmtTime(positionMs)} / ${fmtTime(durationMs)}",
-                            color = AppleTvColors.TextSecondary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(start = 10.dp)
-                        )
-                    }
+            val total = 1 + roomState.queue.size + pendingCount
+            AppleGlassCard(Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
+                cornerRadius = 30.dp, fillColor = Color(0xE6111119)) {
+                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val pad = PaddingValues(14.dp, 10.dp)
+                    AppleTvFocusButton("已点 $total", onQueue, padding = pad)
+                    AppleTvFocusButton(if (roomState.isPlaying) "暂停" else "继续", onTogglePlay,
+                        modifier = Modifier.focusRequester(playFocus), padding = pad)
+                    AppleTvFocusButton("重唱", onReplay, padding = pad)
+                    AppleTvFocusButton("切歌", onNext, padding = pad)
+                    AppleTvFocusButton(modeLabel, onCycleAudioMode, padding = pad)
+                    AppleTvFocusButton("音调 · $tone", {
+                        onStepPitch(if (pitch >= 4) -8 else 1)
+                    }, padding = pad)
+                    Text("${fmtTime(positionMs)} / ${fmtTime(durationMs)}", fontSize = 14.sp,
+                        color = AppleTvColors.TextSecondary, modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
         }
@@ -462,9 +321,7 @@ private fun KtvGiantLyricsStage(
     lyrics: List<LrcLine>,
     positionMs: Long,
     songTitle: String,
-    songArtist: String,
-    controls: Boolean,
-    qrVisible: Boolean
+    songArtist: String
 ) {
     // LRC provides line timestamps. Keep the current line centered even on seeks and replays.
     val index = lyrics.indexOfLast { it.timeMs <= positionMs }
@@ -472,8 +329,8 @@ private fun KtvGiantLyricsStage(
     val next = lyrics.getOrNull(index + 1)
     val lead = (next?.timeMs ?: 0L) - positionMs
     val cue = index == -1 && lead in 1L..3000L
-    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 48.dp, end = if (qrVisible) 162.dp else 48.dp,
-        top = 78.dp, bottom = if (controls) 178.dp else 42.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp,
+        top = 78.dp, bottom = 42.dp), contentAlignment = Alignment.Center) {
         val compact = maxHeight < 250.dp
         val width = maxWidth.value
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,

@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
 
     private val showControlsState = mutableStateOf(false)
     private val controlActivityNonce = mutableLongStateOf(0L)
-    private val showQrState = mutableStateOf(false)
     private val serverUrlState = mutableStateOf("")
     private val isListeningState = mutableStateOf(false)
     private val browsingSongsState = mutableStateOf(false)
@@ -119,7 +118,6 @@ class MainActivity : ComponentActivity() {
             val isListening by isListeningState
             var showControls by showControlsState
             val activityNonce by controlActivityNonce
-            var showQr by showQrState
 
             // Auto-hide Apple TV bottom glass control dock after 10s of inactivity
             LaunchedEffect(showControls, activityNonce, isListening) {
@@ -146,7 +144,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     browsingSongs -> browsingSongs = false
                     roomState.current != null && showControls -> showControls = false
-                    roomState.current != null -> browse("library")
+                    roomState.current != null -> browse(browseTab)
                     else -> {
                         val now = System.currentTimeMillis()
                         if (now - lastBackPressMs < 2000L) {
@@ -298,7 +296,6 @@ class MainActivity : ComponentActivity() {
                 librarySingers = emptyList()
                 catalogPlaylists = emptyList()
                 showControls = false
-                showQr = false
                 client.disconnect()
                 engine.clear()
                 serverUrlState.value = ""
@@ -324,6 +321,7 @@ class MainActivity : ComponentActivity() {
                 browsingSongs -> {
                     TvBrowseScreen(
                         initialTab = browseTab,
+                        onTabChange = { browseTab = it },
                         serverUrl = serverUrl,
                         songs = librarySongs,
                         singers = librarySingers,
@@ -372,7 +370,7 @@ class MainActivity : ComponentActivity() {
                         onDownloadOnline = { item ->
                             lifecycleScope.launch {
                                 val ok = client.startOnlineDownload(item.url, item.title, item.uploader, item.source, autoQueue = true)
-                                client.showVoiceBanner(if (ok) "已开始下载「${item.title}」，完成后自动点唱" else "下载提交失败")
+                                client.showVoiceBanner(if (ok) "已加入歌单 · ${item.title}" else "下载提交失败")
                                 client.refreshTasks()
                             }
                         },
@@ -380,7 +378,7 @@ class MainActivity : ComponentActivity() {
                             lifecycleScope.launch {
                                 if (useIgeba) {
                                     val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
-                                    client.showVoiceBanner(if (ok) "i歌霸下载后自动点唱" else "提交失败，请检查曲库")
+                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "提交失败，请检查曲库")
                                     client.refreshTasks()
                                     return@launch
                                 }
@@ -392,7 +390,7 @@ class MainActivity : ComponentActivity() {
                                     client.showVoiceBanner("未找到「${cs.title}」的在线源")
                                 } else {
                                     val ok = client.startOnlineDownload(best.url, cs.title, cs.artist, "bilibili", autoQueue = true)
-                                    client.showVoiceBanner(if (ok) "正在下载「${cs.title}」，完成后自动入库并点唱" else "下载提交失败")
+                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "下载提交失败")
                                     client.refreshTasks()
                                 }
                             }
@@ -438,12 +436,8 @@ class MainActivity : ComponentActivity() {
                         durationMs = durationMs,
                         engine = engine,
                         showControls = showControls,
-                        showQr = showQr,
-                        isListening = isListening,
-                        voiceBanner = voiceBanner,
-                        onBrowseSongs = { browse("library") },
+                        pendingCount = tasks.count { it.status == "queued" || it.status == "running" },
                         onQueue = { browse("queue") },
-                        onVoiceClick = { triggerVoiceCapture() },
                         onTogglePlay = { client.sendControl("toggle_play") },
                         onReplay = { client.sendControl("replay") },
                         onNext = { client.sendControl("next") },
@@ -455,21 +449,10 @@ class MainActivity : ComponentActivity() {
                             }
                             client.sendControl("audio_mode", audioMode = next)
                         },
-                        onCycleChannelMode = {
-                            val next = when (roomState.channelMode) {
-                                "auto" -> "left"
-                                "left" -> "right"
-                                "right" -> "swap_track"
-                                else -> "auto"
-                            }
-                            client.sendControl("channel_mode", channelMode = next)
-                        },
                         onStepPitch = { delta ->
                             val next = (roomState.pitchSemitones + delta).coerceIn(-4, 4)
                             client.sendControl("pitch", pitchSemitones = next)
-                        },
-                        onToggleQr = { showQr = !showQr },
-                        onChangeServer = openSetup
+                        }
                     )
                 }
             }
@@ -486,6 +469,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (serverUrlState.value.isNotBlank() &&
+            (browsingSongsState.value || client.roomState.value.current == null) &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {
             triggerVoiceCapture()
@@ -500,7 +484,8 @@ class MainActivity : ComponentActivity() {
                 keyCode in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return true
             when (keyCode) {
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (!showControlsState.value) {
                         showControlsState.value = true
                         return true
@@ -523,24 +508,6 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_NEXT -> {
                     if (event?.repeatCount == 0) client.sendControl("next")
                     return true
-                }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (!showControlsState.value) {
-                        client.sendControl("toggle_play")
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (!showControlsState.value) {
-                        client.sendControl("next")
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (!showControlsState.value) {
-                        client.sendControl("replay")
-                        return true
-                    }
                 }
             }
         }

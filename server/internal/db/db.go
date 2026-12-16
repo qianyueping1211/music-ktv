@@ -86,6 +86,15 @@ func (s *Store) migrate() error {
 	if err != nil {
 		return err
 	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('tasks') WHERE name='auto_queue'`).Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN auto_queue INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	// Non-destructive column migration for existing DBs
 	_, _ = s.db.Exec(`ALTER TABLE songs ADD COLUMN language TEXT NOT NULL DEFAULT ''`)
 	return nil
@@ -245,8 +254,8 @@ func (s *Store) UpsertTask(t model.Task) error {
 	}
 	t.UpdatedAt = now
 	_, err := s.db.Exec(`
-		INSERT INTO tasks (id, type, status, progress, message, song_id, title, source, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO tasks (id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status=excluded.status,
 			progress=excluded.progress,
@@ -254,7 +263,7 @@ func (s *Store) UpsertTask(t model.Task) error {
 			song_id=CASE WHEN excluded.song_id != '' THEN excluded.song_id ELSE tasks.song_id END,
 			title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tasks.title END,
 			updated_at=excluded.updated_at
-	`, t.ID, t.Type, t.Status, t.Progress, t.Message, t.SongID, t.Title, t.Source, t.CreatedAt, t.UpdatedAt)
+	`, t.ID, t.Type, t.Status, t.Progress, t.Message, t.SongID, t.Title, t.Source, t.CreatedAt, t.UpdatedAt, t.AutoQueue)
 	return err
 }
 
@@ -263,7 +272,7 @@ func (s *Store) ListTasks(limit int) ([]model.Task, error) {
 		limit = 30
 	}
 	rows, err := s.db.Query(`
-		SELECT id, type, status, progress, message, song_id, title, source, created_at, updated_at
+		SELECT id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue
 		FROM tasks ORDER BY updated_at DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -274,7 +283,7 @@ func (s *Store) ListTasks(limit int) ([]model.Task, error) {
 	tasks := make([]model.Task, 0)
 	for rows.Next() {
 		var t model.Task
-		if err := rows.Scan(&t.ID, &t.Type, &t.Status, &t.Progress, &t.Message, &t.SongID, &t.Title, &t.Source, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Type, &t.Status, &t.Progress, &t.Message, &t.SongID, &t.Title, &t.Source, &t.CreatedAt, &t.UpdatedAt, &t.AutoQueue); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, t)
@@ -348,16 +357,15 @@ func boolToInt(b bool) int {
 }
 
 // A late callback must not bring a cancelled job back to life or queue a song twice.
-func (s *Store) ApplyWorkerTask(t model.Task, expected int64) (bool, error) {
-	res, err := s.db.Exec(`UPDATE tasks SET status=?,progress=?,message=?,
+func (s *Store) ApplyWorkerTask(t *model.Task, expected int64) (bool, error) {
+	err := s.db.QueryRow(`UPDATE tasks SET status=?,progress=?,message=?,
         song_id=COALESCE(NULLIF(?,''),song_id),title=COALESCE(NULLIF(?,''),title),
         updated_at=MAX(updated_at+1,?) WHERE id=? AND status IN ('running','queued')
-        AND (?=0 OR updated_at=?)`, t.Status, t.Progress, t.Message, t.SongID, t.Title, time.Now().UnixMilli(), t.ID, expected, expected)
-	if err != nil {
-		return false, err
+        AND (?=0 OR updated_at=?) RETURNING auto_queue,source,song_id,title`, t.Status, t.Progress, t.Message, t.SongID, t.Title, time.Now().UnixMilli(), t.ID, expected, expected).Scan(&t.AutoQueue, &t.Source, &t.SongID, &t.Title)
+	if err == sql.ErrNoRows {
+		return false, nil
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return err == nil, err
 }
 
 func (s *Store) QuietTasks(cutoff int64) ([]model.Task, error) {

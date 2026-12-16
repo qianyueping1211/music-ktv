@@ -53,6 +53,8 @@ func TestIgebaQueue(t *testing.T) {
 	post("/api/online/download", `{"source":"igeba","url":"https://example.org"}`, 400)
 	post("/api/online/download", `{"source":"igeba","url":"igeba:00502291","auto_queue":true}`, 202)
 	job := <-jobs
+	// Simulate a server restart between submitting the download and receiving the callback.
+	handler = New(store, cat, sc, nil, rm, workerclient.New(worker.URL), t.TempDir()).Handler()
 	if job.Title == "" || job.URL != "igeba:00502291" || job.Source != "igeba" {
 		t.Fatal(job)
 	}
