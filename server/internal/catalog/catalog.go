@@ -227,7 +227,6 @@ func (s *Service) GetPlaylistSongs(number string, pkgType int, localSongs []mode
 		JOIN source_songs s ON s.number = ps.song_number
 		WHERE ps.playlist_number = ? AND (? = 0 OR ps.package_type = ?)
 		ORDER BY ps.sort_no ASC
-
 	`, number, pkgType, pkgType)
 	return matchRows(rows, err, localSongs)
 }

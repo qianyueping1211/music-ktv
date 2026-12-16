@@ -76,6 +76,7 @@ import com.musicktv.tv.model.SingerItem
 import com.musicktv.tv.model.Song
 import com.musicktv.tv.model.TaskItem
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun TvBrowseScreen(
     initialTab: String,

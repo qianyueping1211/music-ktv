@@ -93,6 +93,7 @@ private fun Tile(modifier: Modifier, colors: List<Color>, click: () -> Unit, con
         .clickable(source, indication = null, onClick = click), content = content)
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun KaraokeHome(
     currentTitle: String?, previewTitle: String?, preparing: Boolean, queueCount: Int, onPlayer: () -> Unit,
