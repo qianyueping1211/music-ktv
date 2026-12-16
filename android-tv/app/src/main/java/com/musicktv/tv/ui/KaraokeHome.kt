@@ -110,12 +110,16 @@ internal fun KaraokeHome(
     val editing by interaction.collectIsFocusedAsState()
     val submit = { if (searchText.isBlank()) searchFocus.requestFocus() else onOpen("search") }
     val qr = remember(serverUrl) { generateQrBitmap("$serverUrl/m/", 432) }
-    LaunchedEffect(Unit) {
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    var initialFocus by remember { mutableStateOf(true) }
+    LaunchedEffect(windowFocused) {
+        if (!windowFocused || !initialFocus) return@LaunchedEffect
         input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
         androidx.compose.runtime.withFrameNanos { }
         first.requestFocus()
+        initialFocus = false
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().focusProperties { enter = { first } }.focusGroup()) {
         AppleAmbientBackground(null)
         Column(Modifier.fillMaxSize().padding(horizontal = 38.dp, vertical = 23.dp),
             verticalArrangement = Arrangement.spacedBy(17.dp)) {
