@@ -21,6 +21,8 @@ data class Song(
 )
 
 data class SingerItem(
+    val number: String = "",
+    val pinyin: String = "",
     val name: String,
     val avatarUrl: String,
     val songCount: Int
@@ -122,6 +124,8 @@ object JsonParsers {
     )
 
     fun parseSinger(obj: JSONObject): SingerItem = SingerItem(
+        number = obj.optString("number"),
+        pinyin = obj.optString("pinyin"),
         name = obj.optString("name", ""),
         avatarUrl = obj.optString("avatar_url", ""),
         songCount = obj.optInt("song_count", 0)

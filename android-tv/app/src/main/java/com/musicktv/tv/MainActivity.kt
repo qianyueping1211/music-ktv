@@ -367,6 +367,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
+                        onOnlineSingers = { client.fetchSingers(online = true) },
+                        onSingerSongs = { client.fetchSingerSongs(it) },
                         onLoadPlaylistSongs = { num, pkgType -> client.fetchPlaylistSongs(num, pkgType) },
                         onSearchOnline = { q, source -> client.searchOnline(q, source) },
                         onDownloadOnline = { item ->

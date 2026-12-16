@@ -25,6 +25,8 @@ type Status struct {
 }
 
 type SingerItem struct {
+	Number    string `json:"number,omitempty"`
+	Pinyin    string `json:"pinyin,omitempty"`
 	Name      string `json:"name"`
 	AvatarURL string `json:"avatar_url"`
 	SongCount int    `json:"song_count"`
@@ -41,14 +43,15 @@ type Playlist struct {
 }
 
 type PlaylistSong struct {
-	Number      string `json:"number"`
-	Title       string `json:"title"`
-	Artist      string `json:"artist"`
-	Language    string `json:"language"`
-	Duration    int    `json:"duration"`
-	Version     string `json:"version,omitempty"`
-	LocalSongID string `json:"local_song_id,omitempty"`
-	HasStems    bool   `json:"has_stems,omitempty"`
+	LocalMediaType string `json:"local_media_type,omitempty"`
+	Number         string `json:"number"`
+	Title          string `json:"title"`
+	Artist         string `json:"artist"`
+	Language       string `json:"language"`
+	Duration       int    `json:"duration"`
+	Version        string `json:"version,omitempty"`
+	LocalSongID    string `json:"local_song_id,omitempty"`
+	HasStems       bool   `json:"has_stems,omitempty"`
 }
 
 func Open(catalogDir string) *Service {
@@ -218,35 +221,66 @@ func (s *Service) GetPlaylistSongs(number string, pkgType int, localSongs []mode
 	if s.catalogDB == nil {
 		return []PlaylistSong{}
 	}
-	// Build quick lookup map for local songs by normalized title
-	localByTitle := make(map[string]model.Song, len(localSongs))
-	localByTitleArtist := make(map[string]model.Song, len(localSongs))
-	for _, ls := range localSongs {
-		nt := normalizeKey(ls.Title)
-		na := normalizeKey(ls.Artist)
-		if nt != "" {
-			if _, exists := localByTitle[nt]; !exists {
-				localByTitle[nt] = ls
-			}
-			if na != "" {
-				key := nt + "|" + na
-				if _, exists := localByTitleArtist[key]; !exists {
-					localByTitleArtist[key] = ls
-				}
-			}
-		}
-	}
-
 	rows, err := s.catalogDB.Query(`
 		SELECT s.number, TRIM(s.name), TRIM(s.singer), TRIM(s.language), s.duration, TRIM(s.version)
 		FROM source_playlist_songs ps
 		JOIN source_songs s ON s.number = ps.song_number
 		WHERE ps.playlist_number = ? AND (? = 0 OR ps.package_type = ?)
 		ORDER BY ps.sort_no ASC
-		LIMIT 120
+
 	`, number, pkgType, pkgType)
+	return matchRows(rows, err, localSongs)
+}
+
+func (s *Service) OnlineSingers() ([]SingerItem, error) {
+	if s == nil || s.catalogDB == nil {
+		return []SingerItem{}, nil
+	}
+	rows, err := s.catalogDB.Query(`SELECT s.number,trim(s.name),s.pinyin||' '||s.pinyin_full,s.image_url,count(*)
+ FROM source_singers s JOIN source_singer_songs m ON m.singer_number=s.number
+ GROUP BY s.number ORDER BY s.sort_no,s.number`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SingerItem{}
+	for rows.Next() {
+		var x SingerItem
+		if err := rows.Scan(&x.Number, &x.Name, &x.Pinyin, &x.AvatarURL, &x.SongCount); err != nil {
+			return nil, err
+		}
+		x.AvatarURL = upgradeAvatarURL(x.AvatarURL)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) SingerSongs(number string, local []model.Song) []PlaylistSong {
+	if s == nil || s.catalogDB == nil {
+		return []PlaylistSong{}
+	}
+	rows, err := s.catalogDB.Query(`SELECT s.number,trim(s.name),trim(s.singer),trim(s.language),s.duration,trim(s.version)
+ FROM source_singer_songs m JOIN source_songs s ON m.song_number=s.number
+ WHERE m.singer_number=? ORDER BY s.sort_no,s.number`, number)
+	return matchRows(rows, err, local)
+}
+
+var artistSeparators = strings.NewReplacer("/", "", "、", "", "&", "", "／", "", ",", "", "，", "")
+
+func localKey(title, artist string) string {
+	return normalizeKey(title) + "|" + artistSeparators.Replace(normalizeKey(artist))
+}
+
+func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSong {
 	if err != nil {
 		return []PlaylistSong{}
+	}
+	index := make(map[string]model.Song, len(localSongs))
+	for _, song := range localSongs {
+		key := localKey(song.Title, song.Artist)
+		if _, found := index[key]; !found {
+			index[key] = song
+		}
 	}
 	defer rows.Close()
 
@@ -256,13 +290,13 @@ func (s *Service) GetPlaylistSongs(number string, pkgType int, localSongs []mode
 		if err := rows.Scan(&ps.Number, &ps.Title, &ps.Artist, &ps.Language, &ps.Duration, &ps.Version); err != nil {
 			continue
 		}
-		nt := normalizeKey(ps.Title)
-		na := normalizeKey(ps.Artist)
-		if m, ok := localByTitleArtist[nt+"|"+na]; ok {
+		m, ok := index[localKey(ps.Title, ps.Artist)]
+		if !ok {
+			m, ok = index[localKey(ps.Title, "")]
+		}
+		if ok {
 			ps.LocalSongID = m.ID
-			ps.HasStems = m.HasStems || m.DualTrackMV
-		} else if m, ok := localByTitle[nt]; ok {
-			ps.LocalSongID = m.ID
+			ps.LocalMediaType = m.MediaType
 			ps.HasStems = m.HasStems || m.DualTrackMV
 		}
 		items = append(items, ps)

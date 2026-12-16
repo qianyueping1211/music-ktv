@@ -92,6 +92,8 @@ fun TvBrowseScreen(
     onRefresh: () -> Unit,
     onPickSong: (Song) -> Unit,
     onPickSongId: (String, String) -> Unit,
+    onOnlineSingers: suspend () -> List<SingerItem>,
+    onSingerSongs: suspend (String) -> List<CatalogPlaylistSong>,
     onLoadPlaylistSongs: suspend (String, Int) -> List<CatalogPlaylistSong>,
     onSearchOnline: suspend (String, String) -> List<OnlineResult>,
     onDownloadOnline: (OnlineResult) -> Unit,
@@ -105,9 +107,10 @@ fun TvBrowseScreen(
     onChangeServer: () -> Unit
 ) {
     val global = initialTab == "search"
-    val startTab = if (global) "library" else initialTab
+    val rankings = initialTab == "rankings"
+    val startTab = when { global -> "library"; rankings -> "charts"; else -> initialTab }
     var activeTab by remember { mutableStateOf(startTab) }
-    val mediaTabs = listOf("library" to "本地曲库", "charts" to "在线榜单", "audio" to "本地音频")
+    val mediaTabs = listOf("library" to "本地曲库", "charts" to "在线 MV", "audio" to "本地音频")
     val localMatches = remember(songs, initialQuery) {
         val words = initialQuery.trim().split(Regex("""\s+"""))
         if (!global) songs else songs.filter { song ->
@@ -118,11 +121,23 @@ fun TvBrowseScreen(
     val videos = remember(localMatches) { localMatches.filter { it.mediaType == "video" } }
     val audio = remember(localMatches) { localMatches.filter { it.mediaType == "audio" } }
     val singerGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    var enteredBoard by remember { mutableStateOf(false) }
     val chartGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var selectedLetter by remember { mutableStateOf("全部") }
     var selectedLang by remember { mutableStateOf("全部") }
     var selectedArtistFilter by remember { mutableStateOf<String?>(null) }
 
+    var onlineArtists by remember { mutableStateOf<List<SingerItem>?>(null) }
+    var artistQuery by remember { mutableStateOf("") }
+    val onlineGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val artists = remember(onlineArtists, artistQuery) {
+        val q = artistQuery.trim()
+        onlineArtists.orEmpty().filter { it.number.isNotBlank() && (it.name.contains(q, true) || it.pinyin.contains(q,true)) }
+    }
+    LaunchedEffect(artistQuery) { if (artists.isNotEmpty()) onlineGrid.scrollToItem(0) }
+    LaunchedEffect(activeTab) {
+        if (activeTab == "charts" && !rankings && !global && onlineArtists == null) onlineArtists = onOnlineSingers()
+    }
     var activeChart by remember { mutableStateOf<CatalogPlaylist?>(null) }
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
@@ -172,7 +187,7 @@ fun TvBrowseScreen(
     }
     var sidebarFocused by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(activeTab) { pendingFocus = null }
+    LaunchedEffect(activeTab) { if (!rankings) pendingFocus = null }
     val chartBack = remember { FocusRequester() }
     fun leaveChart() {
         activeChart?.let { pendingFocus = "chart:${it.number}:${it.packageType}" }
@@ -216,7 +231,7 @@ fun TvBrowseScreen(
     LaunchedEffect(activeChart, activeTab) {
         if (activeTab != "charts") return@LaunchedEffect
         val chart = activeChart ?: return@LaunchedEffect
-        chartSongs = onLoadPlaylistSongs(chart.number, chart.packageType)
+        chartSongs = if (rankings) onLoadPlaylistSongs(chart.number, chart.packageType) else onSingerSongs(chart.number)
         loadingChart = false
     }
     val letters = remember { listOf("全部") + ('A'..'Z').map { it.toString() } }
@@ -225,7 +240,7 @@ fun TvBrowseScreen(
     fun countLabel(id: String): String = when (id) {
         "library" -> videos.size.toString()
         "audio" -> audio.size.toString()
-        else -> if (!global) playlists.size.toString() else if (searched) onlineResults.size.toString() else "…"
+        else -> if (!global) onlineArtists?.size?.toString() ?: "歌手" else if (searched) onlineResults.size.toString() else "…"
     }
     fun switchTab(id: String) {
         activeChart = null
@@ -266,7 +281,7 @@ fun TvBrowseScreen(
                 .padding(24.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            if (!global) AppleGlassCard(
+            if (!global && !rankings) AppleGlassCard(
                 modifier = Modifier
                     .width(224.dp)
                     .fillMaxHeight(),
@@ -397,7 +412,17 @@ fun TvBrowseScreen(
                     Spacer(Modifier.height(16.dp))
                 }
                 val curSong = roomState.current?.song
-                if (curSong != null && !global) {
+                if (rankings) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        RoomMark()
+                        Text("i歌霸精选榜单", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Color.White)
+                        AppleTvFocusButton("↑  首页", onHome, modifier = Modifier.focusRequester(tabFocus.getValue("charts")),
+                            padding = PaddingValues(18.dp, 9.dp))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+                if (curSong != null && !global && !rankings) {
                     val nextTitle = roomState.queue.firstOrNull()?.song?.title
                     AppleGlassCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -576,12 +601,45 @@ fun TvBrowseScreen(
 
                     "charts" -> {
                         val curChart = activeChart
-                        if (curChart == null) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("在线榜单", Modifier.weight(1f), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                                AppleTvFocusButton("在线搜歌", { activeTab = "online" }, padding = PaddingValues(18.dp, 8.dp))
+                        if (curChart == null && !rankings) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text("在线 MV", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(value = artistQuery, onValueChange = { artistQuery = it },
+                                    modifier = Modifier.weight(1f), singleLine = true,
+                                    placeholder = { Text("查找歌手或拼音首字母", color = AppleTvColors.TextSecondary) },
+                                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White, focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = AppleTvColors.GlassBorder))
+                                AppleTvFocusButton("按歌名搜", { activeTab = "online" }, padding = PaddingValues(16.dp, 9.dp))
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(Modifier.height(16.dp))
+                            if (artists.isEmpty()) {
+                                Text(when {
+                                    onlineArtists == null -> "正在读取 i歌霸歌手…"
+                                    artistQuery.isNotBlank() -> "未找到歌手，请换个关键词"
+                                    else -> "未读取到在线歌手，请更新 NAS 服务或按歌名搜索"
+                                }, color = AppleTvColors.TextSecondary, fontSize = 18.sp)
+                            } else {
+                                LazyVerticalGrid(columns = GridCells.Fixed(4), state = onlineGrid,
+                                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                                    contentPadding = PaddingValues(8.dp), modifier = Modifier.fillMaxSize()) {
+                                    gridItemsIndexed(artists, key = { _, it -> it.number }) { idx, artist ->
+                                        AppleSingerAvatarCard(singer = artist,
+                                            modifier = target("chart:${artist.number}:0").focusProperties {
+                                                if (idx % 4 == 0) left = tabFocus.getValue("charts")
+                                            },
+                                            onClick = {
+                                                pendingFocus = "chartSong"
+                                                activeChart = CatalogPlaylist(artist.number, 0, artist.name, "", "", artist.songCount)
+                                                loadingChart = true
+                                                chartSongs = emptyList()
+                                            })
+                                    }
+                                }
+                            }
+                        } else if (curChart == null) {
                             if (playlists.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(
@@ -599,7 +657,13 @@ fun TvBrowseScreen(
                                     contentPadding = PaddingValues(bottom = 32.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    items(ranked, key = { "${it.number}_${it.packageType}" }) { pl ->
+                                    gridItemsIndexed(ranked, key = { _, pl -> "${pl.number}_${pl.packageType}" }) { index, pl ->
+                                        if (index == 0 && pendingFocus == null && !enteredBoard) {
+                                            LaunchedEffect(Unit) {
+                                                enteredBoard = true
+                                                pendingFocus = "chart:${pl.number}:${pl.packageType}"
+                                            }
+                                        }
                                         AppleChartCard(
                                             playlist = pl,
                                             modifier = target("chart:${pl.number}:${pl.packageType}"),
@@ -627,7 +691,7 @@ fun TvBrowseScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 AppleTvFocusButton(
-                                    text = "← 返回榜单",
+                                    text = if (rankings) "← 返回榜单" else "← 返回歌手",
                                     modifier = Modifier.focusRequester(chartBack).focusProperties { left = tabFocus.getValue("charts") },
                                     fontSize = 15.sp,
                                     padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
@@ -638,7 +702,7 @@ fun TvBrowseScreen(
                             if (loadingChart || chartSongs.isEmpty()) {
                                 LaunchedEffect(curChart) { chartBack.requestFocus() }
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (loadingChart) "正在加载榜单…" else "榜单暂无曲目，请返回重试", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                                    Text(if (loadingChart) "正在加载曲目…" else "暂无曲目，请返回重试", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
                                 }
                             } else {
                                 LazyColumn(
@@ -648,7 +712,7 @@ fun TvBrowseScreen(
                                 ) {
                                     itemsIndexed(chartSongs, key = { i, s -> "${s.number}:$i" }) { idx, cs ->
                                         val primary = (if (idx == 0) target("chartSong") else Modifier)
-                                            .focusProperties { left = tabFocus.getValue("charts") }
+                                            .focusProperties { left = if (rankings) chartBack else tabFocus.getValue("charts") }
                                         AppleGlassCard(cornerRadius = 18.dp) {
                                             Row(
                                                 modifier = Modifier

@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -164,12 +165,17 @@ internal fun KaraokeHome(
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val titles = listOf("本地曲库", "在线榜单", "本地音频", "歌手点歌", "语音点歌")
-                val subtitles = listOf("$videoCount 首 MV", "$charts 个榜单", "$audioCount 首歌曲", "$singers 位歌手", "说出想唱的歌")
+                val titles = listOf("本地曲库", "在线 MV", "本地音频", "歌手点歌", "语音点歌")
+                val subtitles = listOf("$videoCount 首 MV", "按歌手选歌", "$audioCount 首歌曲", "$singers 位歌手", "说出想唱的歌")
                 val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFFE63770,0xFF149C93)
                 titles.forEachIndexed { index, title ->
                     val tone = Color(tones[index])
-                    Tile(Modifier.weight(1f).fillMaxHeight(), listOf(tone.copy(alpha = .58f), Color(0xFF171622)), {
+                    Tile(Modifier.weight(1f).fillMaxHeight().onPreviewKeyEvent {
+                        if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) {
+                            onOpen("rankings")
+                            true
+                        } else false
+                    }, listOf(tone.copy(alpha = .58f), Color(0xFF171622)), {
                         when (index) {
                             0 -> onOpen("library")
                             1 -> onOpen("charts")
@@ -208,7 +214,10 @@ internal fun KaraokeHome(
                     }
                 }
             }
-            Text("方向键选择    ·    确认点歌    ·    返回上一级", color = AppleTvColors.TextSecondary, fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                AppleTvFocusButton("↓   第二屏   ·   i歌霸精选榜单   $charts", { onOpen("rankings") },
+                    fontSize = 14.sp, padding = PaddingValues(20.dp, 6.dp))
+            }
         }
         VoiceBannerOverlay(voiceBanner, isListening)
     }

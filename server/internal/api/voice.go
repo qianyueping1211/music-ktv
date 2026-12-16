@@ -186,6 +186,10 @@ func (s *Server) executeVoiceIntent(p asrKtvResponse) VoiceResult {
 		if qText == "" {
 			qText = strings.TrimSpace(res.Artist + " " + res.Song)
 		}
+		if strings.TrimSpace(qText) == "" {
+			res.Message = "没听清歌名或歌手，请再说一次"
+			return res
+		}
 		if len(songs) == 0 {
 			res.OnlineQuery = qText
 			res.Message = fmt.Sprintf("本地未找到「%s」，可一键在线搜索", qText)

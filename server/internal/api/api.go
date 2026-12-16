@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Local Catalog Enrichment (Singers Portrait Wall & 70 KTV Charts)
 	mux.HandleFunc("GET /api/catalog/status", s.handleCatalogStatus)
+	mux.HandleFunc("GET /api/catalog/singers/{id}/songs", s.handleSingerSongs)
 	mux.HandleFunc("GET /api/catalog/singers", s.handleCatalogSingers)
 	mux.HandleFunc("GET /api/catalog/playlists", s.handleCatalogPlaylists)
 	mux.HandleFunc("GET /api/catalog/playlists/{id}", s.handleCatalogPlaylistSongs)
@@ -748,7 +749,25 @@ func (s *Server) handleCatalogStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.catalog.Status())
 }
 
+func (s *Server) handleSingerSongs(w http.ResponseWriter, r *http.Request) {
+	local, err := s.store.CatalogSongs()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": s.catalog.SingerSongs(r.PathValue("id"), local)})
+}
+
 func (s *Server) handleCatalogSingers(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("source") == "igeba" {
+		singers, err := s.catalog.OnlineSingers()
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": singers})
+		return
+	}
 	songs, err := s.store.CatalogSongs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

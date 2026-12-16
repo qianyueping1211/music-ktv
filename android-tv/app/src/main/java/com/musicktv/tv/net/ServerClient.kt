@@ -273,10 +273,11 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    suspend fun fetchSingers(): List<SingerItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchSingers(online: Boolean = false): List<SingerItem> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) return@withContext emptyList()
         try {
-            val req = Request.Builder().url("$baseUrl/api/catalog/singers").build()
+            val suffix = if (online) "?source=igeba" else ""
+            val req = Request.Builder().url("$baseUrl/api/catalog/singers$suffix").build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
@@ -301,11 +302,17 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    suspend fun fetchPlaylistSongs(number: String, packageType: Int): List<CatalogPlaylistSong> = withContext(Dispatchers.IO) {
+    suspend fun fetchPlaylistSongs(number: String, packageType: Int): List<CatalogPlaylistSong> =
+        fetchCatalogTracks("playlists/$number?package_type=$packageType")
+
+    suspend fun fetchSingerSongs(number: String): List<CatalogPlaylistSong> =
+        fetchCatalogTracks("singers/$number/songs")
+
+    private suspend fun fetchCatalogTracks(path: String): List<CatalogPlaylistSong> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) return@withContext emptyList()
         try {
             val req = Request.Builder()
-                .url("$baseUrl/api/catalog/playlists/$number?package_type=$packageType")
+                .url("$baseUrl/api/catalog/$path")
                 .build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()

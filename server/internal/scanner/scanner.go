@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -154,6 +155,10 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	id := SongIDFromPath(filePath)
 	base := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
 	title, artist := ParseFilename(base)
+	language := ""
+	if defaultSource == "local_ktv" && mediaType == "video" {
+		title, artist, language = parseKTV(base)
+	}
 	album := ""
 	hasCover := false
 
@@ -228,8 +233,7 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 
 	}
 	displayTitle := cleanDisplayTitle(title)
-	language := ""
-	if s.catalog != nil {
+	if language == "" && s.catalog != nil {
 		language = s.catalog.LookupLanguage(displayTitle, artist)
 	}
 
@@ -255,6 +259,27 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 func SongIDFromPath(p string) string {
 	sum := sha1.Sum([]byte(filepath.Clean(p)))
 	return hex.EncodeToString(sum[:8])
+}
+
+// Library exports use Artist-Title [1080P]-Language-Genre. Keep editions in the display title.
+var ktvSuffix = regexp.MustCompile(`(?i)\s*\[(?:[0-9]{3,4}p|[248]k|hd|sd)\](?:-([^-]+)(?:-.*)?)?$`)
+
+func parseKTV(base string) (title, artist, language string) {
+	cleaned := cleanDisplayTitle(base)
+	if loc := ktvSuffix.FindStringSubmatchIndex(cleaned); loc != nil {
+		if loc[2] >= 0 {
+			language = strings.TrimSpace(cleaned[loc[2]:loc[3]])
+		}
+		cleaned = strings.TrimSpace(cleaned[:loc[0]])
+	}
+	if strings.Contains(cleaned, " - ") {
+		title, artist = ParseFilename(cleaned)
+		return
+	}
+	if a, t, ok := strings.Cut(cleaned, "-"); ok && strings.TrimSpace(t) != "" && strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(t), strings.TrimSpace(a), language
+	}
+	return cleaned, "", language
 }
 
 func ParseFilename(base string) (title, artist string) {

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"database/sql"
+	"github.com/musicktv/music-ktv/server/internal/model"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,5 +53,32 @@ func TestIgebaSnapshot(t *testing.T) {
 	}
 	if len(s.ListPlaylists()) == 0 || s.LookupPortrait("周杰伦") == "" {
 		t.Fatal("missing playlists or portraits")
+	}
+}
+
+func TestSingerAndPlaylistMatch(t *testing.T) {
+	dir := os.Getenv("TEST_IGEBA_DIR")
+	if dir == "" {
+		t.Skip("optional local catalog")
+	}
+	s := Open(dir)
+	defer s.Close()
+	artists, err := s.OnlineSingers()
+	if err != nil || len(artists) == 0 {
+		t.Fatal(err)
+	}
+	a := artists[0]
+	tracks := s.SingerSongs(a.Number, nil)
+	if len(tracks) != a.SongCount || len(tracks) == 0 {
+		t.Fatal(a, len(tracks))
+	}
+	pl := s.ListPlaylists()[0]
+	song := s.GetPlaylistSongs(pl.Number, pl.PackageType, nil)[0]
+	items := s.GetPlaylistSongs(pl.Number, pl.PackageType, []model.Song{
+		{ID: "other", MediaType: "video", Title: song.Title, Artist: "other artist"},
+		{ID: "video", MediaType: "video", Title: song.Title, Artist: song.Artist},
+		{ID: "mp3", MediaType: "audio", Title: song.Title, Artist: song.Artist}})
+	if items[0].LocalSongID != "video" || items[0].LocalMediaType != "video" {
+		t.Fatal(items[0])
 	}
 }

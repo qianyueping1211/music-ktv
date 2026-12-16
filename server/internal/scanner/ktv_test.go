@@ -57,3 +57,14 @@ func TestKTVSearchPriority(t *testing.T) {
 		t.Fatal(songs, total, err)
 	}
 }
+
+func TestKTVExportName(t *testing.T) {
+	title, artist, language := parseKTV("文夫-背着风流泪[1080P]-国语-流行")
+	if title != "背着风流泪" || artist != "文夫" || language != "国语" {
+		t.Fatal(title, artist, language)
+	}
+	title, artist, language = parseKTV("蔡健雅-坠落 (Live)[1080P]-国语-流行")
+	if title != "坠落 (Live)" || artist != "蔡健雅" {
+		t.Fatal(title, artist, language)
+	}
+}
