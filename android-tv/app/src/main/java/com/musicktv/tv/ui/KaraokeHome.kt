@@ -88,6 +88,7 @@ private fun Tile(modifier: Modifier, colors: List<Color>, click: () -> Unit, con
 
 @Composable
 internal fun KaraokeHome(
+    currentTitle: String?, previewTitle: String?, preparing: Boolean, queueCount: Int, onPlayer: () -> Unit,
     serverUrl: String, connected: Boolean, isListening: Boolean, voiceBanner: String?,
     songs: Int, singers: Int, charts: Int, onOpen: (String) -> Unit,
     onVoiceClick: () -> Unit, onChangeServer: () -> Unit
@@ -102,19 +103,26 @@ internal fun KaraokeHome(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RoomMark()
                 Spacer(Modifier.weight(1f))
+                AppleTvFocusButton("已点歌单 · $queueCount", { onOpen("queue") },
+                    modifier = Modifier.padding(end = 12.dp), padding = PaddingValues(15.dp, 8.dp))
                 Text(if (connected) "已连接" else "正在连接…", color = if (connected) Color(0xFF80F3C6) else Color.White,
                     fontSize = 14.sp, modifier = Modifier.padding(end = 14.dp))
                 AppleTvFocusButton("连接设置", onChangeServer, padding = PaddingValues(15.dp, 8.dp))
             }
             Row(Modifier.weight(1.65f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first),
-                    listOf(Color(0xFF871455), Color(0xFFEA385F), Color(0xFF5328A4)), { onOpen("online") }) {
+                    listOf(Color(0xFF871455), Color(0xFFEA385F), Color(0xFF5328A4)), onPlayer) {
                     StageArt()
-                    Column(Modifier.align(Alignment.CenterStart).padding(start = 32.dp),
+                    Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.68f).padding(start = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text("K A R A O K E", color = Color(0xFFFFD3DF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("点歌开唱", color = Color.White, fontWeight = FontWeight.Black, fontSize = 43.sp)
-                        Text("搜歌名、歌手或拼音   ›", color = Color.White, fontSize = 18.sp)
+                        Text("KTV 播放", color = Color.White, fontWeight = FontWeight.Black, fontSize = 43.sp)
+                        Text(when {
+                            currentTitle != null -> "回到舞台  ·  $currentTitle"
+                            preparing -> "正在准备曲目…"
+                            previewTitle != null -> "确认开唱  ·  $previewTitle"
+                            else -> "去云端选一首歌  ›"
+                        }, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 AppleGlassCard(Modifier.weight(1f).fillMaxHeight()) {
@@ -128,9 +136,9 @@ internal fun KaraokeHome(
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val titles = listOf("歌手点歌", "热门榜单", "本地曲库", "语音点歌")
-                val subtitles = listOf("$singers 位歌手", "$charts 个歌单", "$songs 首歌曲", "说出想唱的歌")
-                val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFF149C93)
+                val titles = listOf("歌手点歌", "精选榜单", "本地曲库", "云端点歌", "语音点歌")
+                val subtitles = listOf("$singers 位歌手", "$charts 个歌单", "$songs 首歌曲", "歌名或歌手", "说出想唱的歌")
+                val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFFE63770,0xFF149C93)
                 titles.forEachIndexed { index, title ->
                     val tone = Color(tones[index])
                     Tile(Modifier.weight(1f).fillMaxHeight(), listOf(tone.copy(alpha = .58f), Color(0xFF171622)), {
@@ -138,6 +146,7 @@ internal fun KaraokeHome(
                             0 -> onOpen("singers")
                             1 -> onOpen("charts")
                             2 -> onOpen("library")
+                            3 -> onOpen("online")
                             else -> onVoiceClick()
                         }
                     }) {
@@ -148,6 +157,10 @@ internal fun KaraokeHome(
                                 0 -> {
                                     drawCircle(ink, 2.25f*u, Offset(5*u,3*u))
                                     drawArc(ink, 180f, 180f, true, Offset(u,6*u), Size(8*u,7*u))
+                                }
+                                3 -> {
+                                    drawCircle(ink, 3*u, Offset(4*u,4*u), style = Stroke(u))
+                                    drawLine(ink, Offset(6.2f*u,6.2f*u),Offset(9*u,9*u),u,StrokeCap.Round)
                                 }
                                 2 -> {
                                     drawCircle(ink,4*u,style = Stroke(1.3f*u))

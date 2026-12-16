@@ -14,6 +14,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +79,6 @@ import com.musicktv.tv.model.TaskItem
 @Composable
 fun TvBrowseScreen(
     initialTab: String,
-    onTabChange: (String) -> Unit,
     serverUrl: String,
     songs: List<Song>,
     singers: List<SingerItem>,
@@ -97,11 +100,11 @@ fun TvBrowseScreen(
     onTopQueue: (String) -> Unit,
     onRemoveQueue: (String) -> Unit,
     onVoiceClick: () -> Unit,
-    onBackToPlayer: () -> Unit,
+    onHome: () -> Unit,
     onChangeServer: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(initialTab) } // "library", "singers", "charts", "online", "queue"
-    LaunchedEffect(activeTab) { onTabChange(activeTab) }
+
     val singerGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val chartGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var selectedLetter by remember { mutableStateOf("全部") }
@@ -146,9 +149,36 @@ fun TvBrowseScreen(
     var searchRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
-    val initialFocus = remember { FocusRequester() }
+    val tabFocus = remember {
+        listOf("library", "singers", "charts", "online", "queue").associateWith { FocusRequester() }
+    }
+    var sidebarFocused by remember { mutableStateOf(false) }
+    var pendingFocus by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeTab) { pendingFocus = null }
+    val chartBack = remember { FocusRequester() }
+    fun leaveChart() {
+        activeChart?.let { pendingFocus = "chart:${it.number}:${it.packageType}" }
+        activeChart = null
+    }
+    fun leaveSinger() {
+        selectedArtistFilter?.let { pendingFocus = "singer:$it" }
+        selectedArtistFilter = null
+    }
+    // Request only from the mounted lazy item, once per navigation. Scrolling
+    // it offscreen and back must not steal focus again.
+    @Composable
+    fun target(key: String): Modifier {
+        val requester = remember(key) { FocusRequester() }
+        if (pendingFocus == key) {
+            LaunchedEffect(key) {
+                requester.requestFocus()
+                if (pendingFocus == key) pendingFocus = null
+            }
+        }
+        return Modifier.focusRequester(requester)
+    }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { initialFocus.requestFocus() }
+    LaunchedEffect(Unit) { tabFocus.getValue(initialTab).requestFocus() }
     LaunchedEffect(searchRequest, onlineSource, onlineQuery) {
         val request = searchRequest
         if (request == null || request != (onlineSource to onlineQuery)) {
@@ -161,12 +191,12 @@ fun TvBrowseScreen(
         searched = true
         searchRequest = null
     }
-    BackHandler(activeTab == "charts" && activeChart != null) { activeChart = null }
+    BackHandler(activeTab == "charts" && activeChart != null) { leaveChart() }
     BackHandler(activeTab == "singers" && selectedArtistFilter != null) {
-        selectedArtistFilter = null
-        activeTab = "singers"
+        leaveSinger()
     }
-    LaunchedEffect(activeChart) {
+    LaunchedEffect(activeChart, activeTab) {
+        if (activeTab != "charts") return@LaunchedEffect
         val chart = activeChart ?: return@LaunchedEffect
         chartSongs = onLoadPlaylistSongs(chart.number, chart.packageType)
         loadingChart = false
@@ -211,18 +241,21 @@ fun TvBrowseScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onFocusChanged { sidebarFocused = it.hasFocus }
+                        .focusGroup()
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         RoomMark()
+                        AppleTvSidebarItem(icon = Icons.Filled.Home, label = "首页", selected = false, onClick = onHome)
                         Spacer(Modifier.height(2.dp))
                         AppleTvSidebarItem(
-                            icon = Icons.Filled.Home,
+                            icon = Icons.Filled.PlayArrow,
                             label = "本地曲库",
-                            selected = activeTab == "library",
-                            modifier = if (initialTab == "library") Modifier.focusRequester(initialFocus) else Modifier,
+                            selected = !sidebarFocused && activeTab == "library",
+                            modifier = Modifier.focusRequester(tabFocus.getValue("library")),
                             badge = if (songs.isNotEmpty()) "${songs.size}" else null,
                             onClick = {
                                 selectedArtistFilter = null
@@ -233,16 +266,16 @@ fun TvBrowseScreen(
                         AppleTvSidebarItem(
                             icon = Icons.Filled.Person,
                             label = "歌手点歌",
-                            selected = activeTab == "singers",
-                            modifier = if (initialTab == "singers") Modifier.focusRequester(initialFocus) else Modifier,
+                            selected = !sidebarFocused && activeTab == "singers",
+                            modifier = Modifier.focusRequester(tabFocus.getValue("singers")),
                             badge = if (singers.isNotEmpty()) "${singers.size}" else null,
                             onClick = { selectedArtistFilter = null; activeTab = "singers" }
                         )
                         AppleTvSidebarItem(
                             icon = Icons.Filled.Star,
                             label = "精选榜单",
-                            selected = activeTab == "charts",
-                            modifier = if (initialTab == "charts") Modifier.focusRequester(initialFocus) else Modifier,
+                            selected = !sidebarFocused && activeTab == "charts",
+                            modifier = Modifier.focusRequester(tabFocus.getValue("charts")),
                             badge = if (playlists.isNotEmpty()) "${playlists.size}" else null,
                             onClick = {
                                 activeChart = null
@@ -252,15 +285,15 @@ fun TvBrowseScreen(
                         AppleTvSidebarItem(
                             icon = Icons.Filled.Search,
                             label = "云端点歌",
-                            selected = activeTab == "online",
-                            modifier = if (initialTab == "online") Modifier.focusRequester(initialFocus) else Modifier,
+                            selected = !sidebarFocused && activeTab == "online",
+                            modifier = Modifier.focusRequester(tabFocus.getValue("online")),
                             onClick = { activeTab = "online" }
                         )
                         AppleTvSidebarItem(
                             icon = Icons.Filled.List,
                             label = "已点歌单",
-                            selected = activeTab == "queue",
-                            modifier = if (initialTab == "queue") Modifier.focusRequester(initialFocus) else Modifier,
+                            selected = !sidebarFocused && activeTab == "queue",
+                            modifier = Modifier.focusRequester(tabFocus.getValue("queue")),
                             badge = total.takeIf { it > 0 }?.toString(),
                             onClick = { activeTab = "queue" }
                         )
@@ -382,13 +415,7 @@ fun TvBrowseScreen(
                                     )
                                 }
                             }
-                            AppleTvFocusButton(
-                                text = "回到全屏舞台 →",
-                                accent = true,
-                                fontSize = 16.sp,
-                                padding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
-                                onClick = onBackToPlayer
-                            )
+                            Text("返回首页 · KTV 播放", color = AppleTvColors.TextSecondary, fontSize = 14.sp)
                         }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
@@ -460,9 +487,11 @@ fun TvBrowseScreen(
                                 contentPadding = PaddingValues(bottom = 28.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(filteredSongs, key = { it.id }) { song ->
+                                gridItemsIndexed(filteredSongs, key = { _, song -> song.id }) { index, song ->
                                     AppleKtvSongRowCard(
                                         song = song,
+                                        modifier = (if (index == 0 && activeTab == "singers") target("artistSong") else Modifier)
+                                            .focusProperties { if (index % 2 == 0) left = tabFocus.getValue(activeTab) },
                                         coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null,
                                         onClick = { onPickSong(song) }
                                     )
@@ -495,8 +524,10 @@ fun TvBrowseScreen(
                                 items(singers, key = { it.name }) { singer ->
                                     AppleSingerAvatarCard(
                                         singer = singer,
+                                        modifier = target("singer:${singer.name}"),
                                         onClick = {
                                             query = ""
+                                            pendingFocus = "artistSong"
                                             selectedArtistFilter = singer.name
                                             selectedLetter = "全部"
                                             selectedLang = "全部"
@@ -537,7 +568,9 @@ fun TvBrowseScreen(
                                     items(ranked, key = { "${it.number}_${it.packageType}" }) { pl ->
                                         AppleChartCard(
                                             playlist = pl,
+                                            modifier = target("chart:${pl.number}:${pl.packageType}"),
                                             onClick = {
+                                                pendingFocus = "chartSong"
                                                 activeChart = pl
                                                 loadingChart = true
                                                 chartSongs = emptyList()
@@ -561,13 +594,15 @@ fun TvBrowseScreen(
                                 )
                                 AppleTvFocusButton(
                                     text = "← 返回榜单",
+                                    modifier = Modifier.focusRequester(chartBack).focusProperties { left = tabFocus.getValue("charts") },
                                     fontSize = 15.sp,
                                     padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                                    onClick = { activeChart = null }
+                                    onClick = { leaveChart() }
                                 )
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             if (loadingChart || chartSongs.isEmpty()) {
+                                LaunchedEffect(curChart) { chartBack.requestFocus() }
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(if (loadingChart) "正在加载榜单…" else "榜单暂无曲目，请返回重试", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
                                 }
@@ -578,6 +613,8 @@ fun TvBrowseScreen(
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     itemsIndexed(chartSongs, key = { _, s -> s.number }) { idx, cs ->
+                                        val primary = (if (idx == 0) target("chartSong") else Modifier)
+                                            .focusProperties { left = tabFocus.getValue("charts") }
                                         AppleGlassCard(cornerRadius = 18.dp) {
                                             Row(
                                                 modifier = Modifier
@@ -609,6 +646,7 @@ fun TvBrowseScreen(
                                                 }
                                                 if (cs.localSongId.isNotBlank()) {
                                                     AppleTvFocusButton(
+                                                        modifier = primary,
                                                         text = "本地点唱",
                                                         accent = true,
                                                         fontSize = 15.sp,
@@ -618,6 +656,7 @@ fun TvBrowseScreen(
                                                 } else {
                                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                         AppleTvFocusButton(
+                                                            modifier = primary,
                                                             text = "☁️ 下载并点唱",
                                                             accent = true,
                                                             fontSize = 15.sp,
@@ -704,6 +743,7 @@ fun TvBrowseScreen(
 private fun AppleKtvSongRowCard(
     song: Song,
     coverUrl: String?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -728,7 +768,7 @@ private fun AppleKtvSongRowCard(
     )
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .scale(scale)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
@@ -830,6 +870,7 @@ private fun AppleKtvSongRowCard(
 @Composable
 private fun AppleSingerAvatarCard(
     singer: SingerItem,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -842,7 +883,7 @@ private fun AppleSingerAvatarCard(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .scale(scale)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
     ) {
@@ -897,6 +938,7 @@ private fun AppleSingerAvatarCard(
 @Composable
 private fun AppleChartCard(
     playlist: CatalogPlaylist,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -908,7 +950,7 @@ private fun AppleChartCard(
     )
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(124.dp)
             .scale(scale)

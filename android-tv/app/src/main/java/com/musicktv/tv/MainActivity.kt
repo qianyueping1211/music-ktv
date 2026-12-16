@@ -44,7 +44,8 @@ class MainActivity : ComponentActivity() {
     private val controlActivityNonce = mutableLongStateOf(0L)
     private val serverUrlState = mutableStateOf("")
     private val isListeningState = mutableStateOf(false)
-    private val browsingSongsState = mutableStateOf(false)
+    private enum class Page { HOME, BROWSE, PLAYER }
+    private val pageState = mutableStateOf(Page.HOME)
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -126,13 +127,16 @@ class MainActivity : ComponentActivity() {
                     showControls = false
                 }
             }
-            var browsingSongs by browsingSongsState
-
+            var page by pageState
+            val goHome: () -> Unit = {
+                showControls = false
+                page = Page.HOME
+            }
             var browseTab by remember { mutableStateOf("library") }
             val browse: (String) -> Unit = { tab ->
                 browseTab = tab
                 showControls = false
-                browsingSongs = true
+                page = Page.BROWSE
             }
             var librarySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
             var librarySingers by remember { mutableStateOf<List<SingerItem>>(emptyList()) }
@@ -142,9 +146,8 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = serverUrl.isNotBlank()) {
                 when {
-                    browsingSongs -> browsingSongs = false
-                    roomState.current != null && showControls -> showControls = false
-                    roomState.current != null -> browse(browseTab)
+                    page == Page.PLAYER && showControls -> showControls = false
+                    page != Page.HOME -> goHome()
                     else -> {
                         val now = System.currentTimeMillis()
                         if (now - lastBackPressMs < 2000L) {
@@ -200,13 +203,16 @@ class MainActivity : ComponentActivity() {
             }
 
             // Sync media item when current song or stem availability changes
-            var hadSong by remember { mutableStateOf(false) }
+            // Playback survives navigation. Room updates must not replace an open browser.
             LaunchedEffect(roomState.current?.queueId) {
-                // A phone order or a completed download can start the first song.
-                if (!hadSong && roomState.current != null) browsingSongs = false
-                hadSong = roomState.current != null
-                if (!hadSong) showControls = false
+                if (roomState.current == null && page == Page.PLAYER) goHome()
             }
+            val preview = remember(librarySongs) {
+                librarySongs.firstOrNull { it.source == "local_ktv" && it.mediaType == "video" }
+                    ?: librarySongs.firstOrNull { it.mediaType == "video" }
+                    ?: librarySongs.firstOrNull()
+            }
+            var starting by remember(serverUrl) { mutableStateOf(false) }
 
             LaunchedEffect(roomState.current?.queueId, roomState.current?.song?.hasStems, serverUrl) {
                 val cur = roomState.current
@@ -296,6 +302,7 @@ class MainActivity : ComponentActivity() {
                 librarySingers = emptyList()
                 catalogPlaylists = emptyList()
                 showControls = false
+                page = Page.HOME
                 client.disconnect()
                 engine.clear()
                 serverUrlState.value = ""
@@ -318,10 +325,9 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                browsingSongs -> {
+                page == Page.BROWSE -> {
                     TvBrowseScreen(
                         initialTab = browseTab,
-                        onTabChange = { browseTab = it },
                         serverUrl = serverUrl,
                         songs = librarySongs,
                         singers = librarySingers,
@@ -347,9 +353,6 @@ class MainActivity : ComponentActivity() {
                                 val ok = client.addToQueue(song.id)
                                 if (ok) {
                                     client.showVoiceBanner(if (wasIdle) "开始演唱：${song.title}" else "已加入点歌单：${song.title}")
-                                    if (wasIdle) {
-                                        browsingSongs = false
-                                    }
                                 }
                             }
                         },
@@ -359,9 +362,6 @@ class MainActivity : ComponentActivity() {
                                 val ok = client.addToQueue(songId)
                                 if (ok) {
                                     client.showVoiceBanner(if (wasIdle) "开始演唱：$title" else "已加入点歌单：$title")
-                                    if (wasIdle) {
-                                        browsingSongs = false
-                                    }
                                 }
                             }
                         },
@@ -410,16 +410,39 @@ class MainActivity : ComponentActivity() {
                         onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
                         onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
                         onVoiceClick = { triggerVoiceCapture() },
-                        onBackToPlayer = { browsingSongs = false },
+                        onHome = goHome,
                         onChangeServer = {
-                            browsingSongs = false
                             openSetup()
                         }
                     )
                 }
 
-                roomState.current == null -> {
+                page == Page.HOME || roomState.current == null -> {
                     KaraokeHome(
+                        currentTitle = roomState.current?.song?.title,
+                        previewTitle = preview?.title,
+                        preparing = starting || (loadingSongs && preview == null),
+                        queueCount = roomState.queue.size + (if (roomState.current == null) 0 else 1) +
+                            tasks.count { it.status == "queued" || it.status == "running" },
+                        onPlayer = {
+                            when {
+                                roomState.current != null -> page = Page.PLAYER
+                                starting -> Unit
+                                preview == null -> browse("online")
+                                else -> {
+                                    starting = true
+                                    lifecycleScope.launch {
+                                        try {
+                                            val ok = client.addToQueue(preview.id)
+                                            if (ok && page == Page.HOME) page = Page.PLAYER
+                                            if (!ok) client.showVoiceBanner("播放失败，请检查 NAS 连接")
+                                        } finally {
+                                            starting = false
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         songs = librarySongs.size,
                         singers = librarySingers.size,
                         charts = catalogPlaylists.size,
@@ -475,13 +498,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (serverUrlState.value.isNotBlank() &&
-            (browsingSongsState.value || client.roomState.value.current == null) &&
+            (pageState.value != Page.PLAYER || client.roomState.value.current == null) &&
             (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)
         ) {
             triggerVoiceCapture()
             return true
         }
-        if (browsingSongsState.value) {
+        if (pageState.value != Page.PLAYER) {
             return super.onKeyDown(keyCode, event)
         }
         val hasSong = client.roomState.value.current != null && serverUrlState.value.isNotBlank()
