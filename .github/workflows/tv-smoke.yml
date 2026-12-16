@@ -19,17 +19,18 @@ jobs:
           gradle-version: '8.7'
       - run: |
           sudo chmod 666 /dev/kvm
-          pip install aiohttp
+          pip install aiohttp imageio-ffmpeg
           cd android-tv
           sed -i 's#192.168.3.11:28080#10.0.2.2:8800#g' app/src/main/java/com/musicktv/tv/MainActivity.kt
           gradle assembleDebug --no-daemon
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
+          profile: pixel_2
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -skin 1080x1920 -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -camera-back none
           script: bash smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()

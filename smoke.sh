@@ -69,10 +69,28 @@ snap songs
 key 4
 snap singerreturn
 fresh
-tap 530 78
+key 19
 adb shell input text qt
+snap typed
 key 66
 snap search
+key 22
+key 23
+snap searchonline
+key 22
+key 23
+snap searchaudio
+fresh
+key 23
+sleep 3
+snap stage
+key 23
+snap controls
+key 4
+key 4
+snap playinghome
+key 23
+snap stageagain
 adb shell wm size 640x1080
 fresh
 snap compact
