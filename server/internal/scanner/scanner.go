@@ -216,8 +216,8 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	dualTrackMV := false
 	if mediaType == "video" && strings.Contains(strings.ToLower(base), "[dual]") {
 		dualTrackMV = true
-	} else if ext == ".mkv" && defaultSource == "local_ktv" {
-		dualTrackMV = s.dualMKV(filePath)
+	} else if mediaType == "video" && (defaultSource == "local_ktv" || defaultSource == "local") {
+		dualTrackMV = s.dualVideo(filePath, ext)
 	}
 
 	py, init := BuildPinyin(title + " " + artist)

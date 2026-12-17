@@ -444,12 +444,13 @@ async function loadLocalSongs(q = '', offset = 0) {
             <span>${esc(s.artist || '未知歌手')}</span>
             <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? '本地 MV' : '本地音频'}</span>
             ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
-            ${s.dual_track_mv ? '<span class="badge ai">双音轨</span>' : s.has_stems ? '<span class="badge ai">伴奏已分离</span>' : ''}
+            ${s.dual_track_mv ? '<span class="badge ai">双音轨</span>' : ''}
+            ${s.has_stems ? '<span class="badge ai">伴奏就绪</span>' : ''}
             ${s.media_type === 'audio' && s.has_lyrics ? '<span class="badge">有歌词</span>' : ''}
           </div>
         </div>
         <div class="actions">
-          ${(!s.has_stems && !s.dual_track_mv) ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
+          ${s.media_type === 'audio' && !s.has_stems && !s.dual_track_mv ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
           ${orderButton(s.id)}
         </div>
       </div>

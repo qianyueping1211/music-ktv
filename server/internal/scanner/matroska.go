@@ -1,39 +1,6 @@
 package scanner
 
-import (
-	"bufio"
-	"io"
-	"os"
-)
-
-type trackInfo struct {
-	size, modified int64
-	dual           bool
-}
-
-// Scans are serialized by scanLock. Do not reread unchanged NAS files after downloads.
-func (s *Scanner) dualMKV(path string) bool {
-	st, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	if v, ok := s.tracks[path]; ok && v.size == st.Size() && v.modified == st.ModTime().UnixNano() {
-		return v.dual
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	const limit = 256 << 10
-	r := bufio.NewReaderSize(io.LimitReader(f, limit), 8192)
-	dual := countAudio(r, limit, 0) >= 2
-	if s.tracks == nil {
-		s.tracks = make(map[string]trackInfo)
-	}
-	s.tracks[path] = trackInfo{st.Size(), st.ModTime().UnixNano(), dual}
-	return dual
-}
+import "bufio"
 
 // Matroska EBML retains the marker bit on element IDs but strips it from sizes.
 func vint(r *bufio.Reader, id bool) (uint64, int) {
