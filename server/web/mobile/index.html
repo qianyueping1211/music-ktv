@@ -319,6 +319,8 @@
       <h3>正在演唱</h3>
       <div id="remoteNow" style="font-size:18px;font-weight:700;">暂无播放</div>
       <div id="remoteArtist" style="font-size:13px;color:var(--muted);margin-top:4px;">去曲库点一首歌吧</div>
+      <button hidden id="lyricLookup" class="btn-ghost" style="margin-top:10px" onclick="findLyrics()">搜索并保存歌词</button>
+      <div id="lyricStatus" role="status" style="font-size:13px;color:var(--muted);margin-top:6px"></div>
     </div>
     <div class="card">
       <h3>播放控制</h3>
@@ -437,7 +439,8 @@ async function loadLocalSongs(q = '', offset = 0) {
             <span>${esc(s.artist || '未知歌手')}</span>
             <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? '本地 MV' : '本地音频'}</span>
             ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
-            ${(s.has_stems || s.dual_track_mv) ? '<span class="badge ai">伴奏就绪</span>' : ''}
+            ${s.dual_track_mv ? '<span class="badge ai">双音轨</span>' : s.has_stems ? '<span class="badge ai">伴奏已分离</span>' : ''}
+            ${s.media_type === 'audio' && s.has_lyrics ? '<span class="badge">有歌词</span>' : ''}
           </div>
         </div>
         <div class="actions">
@@ -774,6 +777,26 @@ function onMasterSlider(v) {
   window._ms = setTimeout(() => control('master_volume', { master_volume: v / 100 }), 80);
 }
 
+async function findLyrics() {
+  const song = roomState.current?.song;
+  if (song?.media_type !== 'audio') return;
+  const button = document.getElementById('lyricLookup');
+  const status = document.getElementById('lyricStatus');
+  status.textContent = '正在查找同步歌词…';
+  button.disabled = true;
+  try {
+    const data = await api('/api/lyrics/' + encodeURIComponent(song.id));
+    if (roomState.current?.song.id !== song.id) return;
+    status.textContent = data.storage === 'sidecar' ? '已关联同目录 LRC 歌词'
+      : data.storage === 'cache' ? '同步歌词已保存在 NAS，已关联此歌曲'
+      : data.failed ? '搜索或保存失败，请稍后重试' : '未找到匹配的同步歌词';
+  } catch (e) {
+    if (roomState.current?.song.id === song.id) status.textContent = e.message;
+  } finally {
+    if (button.dataset.song === song.id) button.disabled = false;
+  }
+}
+
 function renderRoom() {
   const tvDot = document.getElementById('tvDot');
   const tvLabel = document.getElementById('tvLabel');
@@ -781,6 +804,14 @@ function renderRoom() {
   tvLabel.textContent = roomState.tv_connected ? 'TV 已连接' : '等待 TV';
 
   const cur = roomState.current;
+  const lookup = document.getElementById('lyricLookup');
+  const audioID = cur?.song.media_type === 'audio' ? cur.song.id : '';
+  if (lookup.dataset.song !== audioID) {
+    lookup.dataset.song = audioID;
+    lookup.hidden = !audioID;
+    lookup.disabled = false;
+    document.getElementById('lyricStatus').textContent = '';
+  }
   const mini = document.getElementById('miniPlayer');
   if (cur) {
     mini.classList.remove('hidden');

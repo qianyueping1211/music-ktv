@@ -2,10 +2,13 @@ package lyrics
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,33 +31,73 @@ type lrclibEntry struct {
 	TrackName    string `json:"trackName"`
 	ArtistName   string `json:"artistName"`
 	SyncedLyrics string `json:"syncedLyrics"`
-	PlainLyrics  string `json:"plainLyrics"`
+	AlbumName    string `json:"albumName"`
 }
 
-func (s *Service) GetOrFetch(song *model.Song) (string, bool) {
-	// 1. Sidecar .lrc next to media file
+var timestamp = regexp.MustCompile(`\[[0-9]{1,2}:[0-5][0-9](?:\.[0-9]{1,3})?\]\s*[^\s\[]`)
+
+func key(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+
+// Use a complete file or nothing, and never overwrite the user's own lyrics.
+func save(path, lrc string, replace bool) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".ktv-lrc-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(lrc)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if replace {
+		return os.Rename(f.Name(), path)
+	}
+	return os.Link(f.Name(), path)
+}
+
+func (s *Service) GetOrFetch(song *model.Song) (string, string, error) {
 	sidecar := strings.TrimSuffix(song.FilePath, filepath.Ext(song.FilePath)) + ".lrc"
-	if data, err := os.ReadFile(sidecar); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		return string(data), true
-	}
-
-	// 2. Cached .lrc
 	cached := filepath.Join(s.cacheDir, "lyrics", song.ID+".lrc")
-	if data, err := os.ReadFile(cached); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		return string(data), true
+	var plain string
+	for _, path := range []string{sidecar, cached} {
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+			if timestamp.Match(data) {
+				if path == sidecar {
+					return string(data), "sidecar", nil
+				}
+				return string(data), "cache", nil
+			}
+			if plain == "" {
+				plain = string(data)
+			}
+		}
 	}
-
-	// 3. Fetch from LRCLIB
-	fetched := s.fetchLRCLIB(song.Title, song.Artist)
-	if fetched != "" {
-		_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
-		_ = os.WriteFile(cached, []byte(fetched), 0o644)
-		return fetched, true
+	if song.MediaType != "audio" || key(song.Title) == "" {
+		return plain, "", nil
 	}
-	return "", false
+	lrc, err := s.fetchLRCLIB(song)
+	if err != nil || lrc == "" {
+		return plain, "", err
+	}
+	if song.FilePath != "" && save(sidecar, lrc, false) == nil {
+		return lrc, "sidecar", nil
+	}
+	if err := save(cached, lrc, true); err != nil {
+		return lrc, "", err
+	}
+	return lrc, "cache", nil
 }
 
-func (s *Service) fetchLRCLIB(title, artist string) string {
+func (s *Service) fetchLRCLIB(song *model.Song) (string, error) {
+	title, artist := strings.TrimSpace(song.Title), strings.TrimSpace(song.Artist)
 	params := url.Values{}
 	params.Set("track_name", title)
 	if artist != "" {
@@ -64,32 +107,39 @@ func (s *Service) fetchLRCLIB(title, artist string) string {
 	reqURL := "https://lrclib.net/api/search?" + params.Encode()
 	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	req.Header.Set("User-Agent", "MusicKTV/1.0 (https://github.com/musicktv/music-ktv)")
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", errors.New(resp.Status)
 	}
 
 	var entries []lrclibEntry
-	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
-		return ""
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&entries); err != nil {
+		return "", err
 	}
+
+	var best, match string
 	for _, e := range entries {
-		if strings.TrimSpace(e.SyncedLyrics) != "" {
-			return e.SyncedLyrics
+		if key(e.TrackName) != key(title) || !timestamp.MatchString(e.SyncedLyrics) {
+			continue
+		}
+		if artist != "" && key(e.ArtistName) != key(artist) {
+			continue
+		}
+		if artist == "" && best != "" && key(e.ArtistName) != match {
+			return "", nil
+		}
+		if best == "" || (song.Album != "" && key(e.AlbumName) == key(song.Album)) {
+			best = e.SyncedLyrics
+			match = key(e.ArtistName)
 		}
 	}
-	for _, e := range entries {
-		if strings.TrimSpace(e.PlainLyrics) != "" {
-			return e.PlainLyrics
-		}
-	}
-	return ""
+	return best, nil
 }

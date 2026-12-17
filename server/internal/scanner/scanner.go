@@ -40,6 +40,7 @@ var videoExts = map[string]bool{
 }
 
 type Scanner struct {
+	tracks       map[string]trackInfo
 	store        *db.Store
 	catalog      *catalog.Service
 	ktvDir       string
@@ -215,6 +216,8 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	dualTrackMV := false
 	if mediaType == "video" && strings.Contains(strings.ToLower(base), "[dual]") {
 		dualTrackMV = true
+	} else if ext == ".mkv" && defaultSource == "local_ktv" {
+		dualTrackMV = s.dualMKV(filePath)
 	}
 
 	py, init := BuildPinyin(title + " " + artist)
@@ -263,8 +266,14 @@ func SongIDFromPath(p string) string {
 // Library exports use Artist-Title [1080P]-Language-Genre. Keep editions in the display title.
 var ktvSuffix = regexp.MustCompile(`(?i)\s*\[(?:[0-9]{3,4}p|[248]k|hd|sd)\](?:-([^-]+)(?:-.*)?)?$`)
 
+var genreSuffix = regexp.MustCompile(`-(国语|粤语|闽南语|英语|日语|韩语)-(流行|摇滚|民歌|经典|舞曲|儿歌|其他)$`)
+
 func parseKTV(base string) (title, artist, language string) {
 	cleaned := cleanDisplayTitle(base)
+	if tags := genreSuffix.FindStringSubmatch(cleaned); tags != nil {
+		language = tags[1]
+		cleaned = strings.TrimSuffix(cleaned, tags[0])
+	}
 	if loc := ktvSuffix.FindStringSubmatchIndex(cleaned); loc != nil {
 		if loc[2] >= 0 {
 			language = strings.TrimSpace(cleaned[loc[2]:loc[3]])

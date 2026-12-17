@@ -206,13 +206,17 @@ func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "song not found")
 		return
 	}
-	lrc, ok := s.lyrics.GetOrFetch(song)
+	lrc, storage, lookupErr := s.lyrics.GetOrFetch(song)
+	ok := storage != ""
 	if ok && !song.HasLyrics {
 		_ = s.store.SetSongLyrics(song.ID, true)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"song_id": song.ID,
-		"found":   ok,
+		"found":   lrc != "",
+		"synced":  ok,
+		"storage": storage,
+		"failed":  lookupErr != nil,
 		"lrc":     lrc,
 	})
 }
