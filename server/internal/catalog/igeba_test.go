@@ -8,6 +8,22 @@ import (
 	"testing"
 )
 
+func TestMarkLocalResults(t *testing.T) {
+	songs := []model.Song{
+		{ID: "mv", Title: "晴天", Artist: "周杰伦", MediaType: "video"},
+		{ID: "audio", Title: "晴天", Artist: "周杰伦", MediaType: "audio", SourceURL: "song:1"},
+	}
+	items := []model.OnlineResult{
+		{Title: "晴 天", Uploader: "周杰伦"},
+		{Title: "晴天", Uploader: "其他歌手"},
+		{Title: "不同标题", URL: "song:1"},
+	}
+	MarkLocalResults(items, songs)
+	if items[0].LocalSongID != "mv" || items[0].LocalMediaType != "video" || items[1].LocalSongID != "" || items[2].LocalSongID != "audio" {
+		t.Fatalf("unexpected local matches: %+v", items)
+	}
+}
+
 func TestIgeba(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "igeba_catalog.db"))

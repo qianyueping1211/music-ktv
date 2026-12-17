@@ -309,7 +309,7 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 503, err.Error())
 			return
 		}
-		writeJSON(w, 200, map[string]any{"items": items})
+		s.writeSearchResults(w, items)
 		return
 	}
 	if source != "youtube" {
@@ -325,7 +325,19 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	s.writeSearchResults(w, items)
+}
+
+func (s *Server) writeSearchResults(w http.ResponseWriter, items []model.OnlineResult) {
+	if len(items) > 0 {
+		local, err := s.store.CatalogSongs()
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		catalog.MarkLocalResults(items, local)
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
 }
 
 func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {

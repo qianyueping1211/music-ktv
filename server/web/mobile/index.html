@@ -227,6 +227,17 @@
   }
   .toast.show { opacity: 1; }
   .empty { text-align: center; color: var(--muted); padding: 48px 16px; font-size: 14px; }
+  .categories {display:grid; grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0 0 16px}
+  .categories button {color:white;text-align:left;font-size:15px;font-weight:650;border:0;border-radius:16px;padding:13px 10px;
+    background:linear-gradient(145deg,var(--tone),#191925 135%);box-shadow:inset 0 0 0 1px #ffffff14}
+  .categories button.active {box-shadow:inset 0 0 0 2px white}
+  .categories small {display:block;font-size:11px;margin-top:6px;font-weight:400;color:#ffffffcf}
+  .search-wrap input {min-width:0}
+  .actions {flex-wrap:wrap;max-width:42%;justify-content:flex-end}
+  .local-hits:empty {display:none}
+  .local-hits {margin-bottom:14px}
+  .local-hits h3 {font-size:14px;color:#93eac4;margin:8px 0}
+  @media(max-width:380px){.actions {flex-direction:column}.categories button {font-size:14px;padding:11px 8px}}
 </style>
 </head>
 <body>
@@ -244,19 +255,25 @@
 <main>
   <!-- Tab 1: Local Library -->
   <section id="view-library" class="view active">
-    <div class="segmented cols3">
-      <button id="subSongs" class="active" onclick="setLibSub('songs')">全部歌曲</button>
-      <button id="subSingers" onclick="setLibSub('singers')">歌手墙</button>
-      <button id="subCharts" onclick="setLibSub('charts')">KTV 榜单</button>
+    <div class="categories">
+      <button style="--tone:#8142c8" class="active" data-cat="video" onclick="setLibSub('video')">本地曲库<small>本地 MV</small></button>
+      <button style="--tone:#bd5026" data-cat="online" onclick="setLibSub('online')">在线 MV<small>按歌手选歌</small></button>
+      <button style="--tone:#2367b2" data-cat="audio" onclick="setLibSub('audio')">本地音频<small>听歌与伴奏</small></button>
+      <button style="--tone:#bc295d" data-cat="singers" onclick="setLibSub('singers')">歌手点歌<small>本地歌手</small></button>
+      <button style="--tone:#0a8377" onclick="toggleVoiceRecord()">语音点歌<small>说出歌名</small></button>
+      <button style="--tone:#675596" data-cat="charts" onclick="setLibSub('charts')">热门榜单<small>KTV 精选</small></button>
     </div>
     <div id="libSongsBox">
       <div class="search-wrap">
         <span>🔍</span>
-        <input id="localSearch" type="search" placeholder="搜歌名、歌手、语种、拼音首字母 (如 ZJL / QT)" />
+        <input id="localSearch" type="search" placeholder="搜歌名、歌手或拼音首字母" />
       </div>
+      <button class="btn-ghost" id="moreOnline" hidden onclick="jumpOnlineSearch(document.getElementById('localSearch').value)">同时搜索在线 MV →</button>
       <div id="localList" class="song-list"></div>
+      <button id="moreLocal" class="btn-ghost" hidden>加载更多</button>
     </div>
     <div id="libSingersBox" style="display:none;">
+      <div class="search-wrap"><input id="singerQuery" type="search" placeholder="查找歌手" oninput="renderSingers()" /></div>
       <div id="singerGrid" class="singer-grid"></div>
     </div>
     <div id="libChartsBox" style="display:none;">
@@ -270,9 +287,9 @@
 
   <!-- Tab 2: Online Search -->
   <section id="view-online" class="view">
-    <div class="segmented">
-      <button id="srcBili" class="active" onclick="setOnlineSource('bilibili')">B站 (免广告拉流)</button>
-      <button id="srcIgeba" onclick="setOnlineSource('igeba')">i歌霸</button>
+    <div class="segmented cols3">
+      <button id="srcIgeba" class="active" onclick="setOnlineSource('igeba')">i歌霸</button>
+      <button id="srcBili" onclick="setOnlineSource('bilibili')">B站</button>
       <button id="srcYT" onclick="setOnlineSource('youtube')">YouTube</button>
     </div>
     <div class="search-wrap">
@@ -281,6 +298,7 @@
       <button class="btn-sm" onclick="doOnlineSearch()">搜索</button>
     </div>
     <div id="onlineTasks" style="margin-bottom:12px;"></div>
+    <div id="localHits" class="song-list local-hits"></div>
     <div id="onlineList" class="song-list">
       <div class="empty">选择歌源，输入歌名或歌手搜索</div>
     </div>
@@ -363,7 +381,8 @@
 
 <script>
 let roomState = { queue: [], audio_mode: 'original', vocal_volume: 1, master_volume: 0.85 };
-let onlineSource = 'bilibili';
+let onlineSource = 'igeba';
+let category = 'video', localRequest = 0, onlineRequest = 0, singerRequest = 0, singers = [];
 let searchTimer = null;
 let tasks = [];
 
@@ -391,24 +410,34 @@ async function api(path, opts = {}) {
   return data;
 }
 
-async function loadLocalSongs(q = '') {
+async function loadLocalSongs(q = '', offset = 0) {
+  const more = document.getElementById('moreLocal');
+  more.hidden = true;
+  const request = ++localRequest;
+  document.getElementById('moreOnline').hidden = !q.trim();
   try {
-    const data = await api('/api/songs?limit=100&q=' + encodeURIComponent(q));
+    const type = category === 'audio' || category === 'video' ? category : '';
+    const data = await api('/api/songs?limit=100&offset=' + offset + '&type=' + type + '&q=' + encodeURIComponent(q));
+    if (request !== localRequest) return;
     const list = document.getElementById('localList');
     if (!data.items || data.items.length === 0) {
-      list.innerHTML = '<div class="empty">没有找到歌曲。可以在「在线」搜索下载，或在 /admin 触发扫库</div>';
+      list.innerHTML = '<div class="empty">此分类暂无匹配歌曲，可切换分类或在线搜歌</div>';
       return;
     }
-    list.innerHTML = data.items.map(s => `
+    const next = offset + data.items.length;
+    more.hidden = next >= data.total;
+    more.onclick = () => loadLocalSongs(q, next);
+    if (!offset) list.textContent = '';
+    list.insertAdjacentHTML('beforeend', data.items.map(s => `
       <div class="song-card">
         ${s.has_cover ? `<img class="cover" src="/api/covers/${s.id}" loading="lazy" />` : `<div class="cover">${s.media_type === 'video' ? '🎬' : '🎵'}</div>`}
         <div class="meta">
           <div class="title">${esc(s.title)}</div>
           <div class="sub">
             <span>${esc(s.artist || '未知歌手')}</span>
-            <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? 'MV' : 'MP3'}</span>
+            <span class="badge ${s.media_type === 'video' ? 'mv' : ''}">${s.media_type === 'video' ? '本地 MV' : '本地音频'}</span>
             ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
-            ${(s.has_stems || s.dual_track_mv) ? '<span class="badge ai">AI伴奏就绪</span>' : ''}
+            ${(s.has_stems || s.dual_track_mv) ? '<span class="badge ai">伴奏就绪</span>' : ''}
           </div>
         </div>
         <div class="actions">
@@ -416,40 +445,68 @@ async function loadLocalSongs(q = '') {
           <button class="btn-sm" onclick="addSong('${s.id}')">点歌</button>
         </div>
       </div>
-    `).join('');
+    `).join(''));
   } catch (e) { toast(e.message); }
 }
 
 function setLibSub(sub) {
-  ['songs', 'singers', 'charts'].forEach(k => {
-    document.getElementById('sub' + k[0].toUpperCase() + k.slice(1)).classList.toggle('active', sub === k);
-    document.getElementById('lib' + k[0].toUpperCase() + k.slice(1) + 'Box').style.display = sub === k ? 'block' : 'none';
+  if (category === 'all' && sub !== 'all') document.getElementById('localSearch').value = '';
+  category = sub;
+  ++singerRequest;
+  document.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('active', b.dataset.cat === (sub === 'all' ? 'singers' : sub)));
+  const panel = sub === 'online' ? 'singers' : ['video','audio','all'].includes(sub) ? 'songs' : sub;
+  ['songs','singers','charts'].forEach(k => {
+    document.getElementById('lib' + k[0].toUpperCase() + k.slice(1) + 'Box').style.display = k === panel ? 'block' : 'none';
   });
-  if (sub === 'singers') loadSingers();
-  if (sub === 'charts') loadCharts();
+  if (panel === 'songs') loadLocalSongs(document.getElementById('localSearch').value);
+  if (panel === 'charts') loadCharts();
+  if (panel === 'singers') {
+    singers = [];
+    document.getElementById('singerQuery').value = '';
+    loadSingers();
+  }
 }
 
 async function loadSingers() {
+  const request = ++singerRequest;
   const el = document.getElementById('singerGrid');
-  el.innerHTML = '<div class="empty" style="grid-column:1/-1;">加载歌手中...</div>';
+  el.textContent = '加载歌手中…';
   try {
-    const data = await api('/api/catalog/singers');
-    const items = data.items || [];
-    if (!items.length) { el.innerHTML = '<div class="empty" style="grid-column:1/-1;">暂无歌手数据</div>'; return; }
-    el.innerHTML = items.map(s => `
-      <div class="singer-card" onclick="pickSinger('${esc(s.name)}')">
-        ${s.avatar_url ? `<img class="singer-avatar" src="${esc(s.avatar_url)}" referrerpolicy="no-referrer" loading="lazy" />` : `<div class="singer-avatar">${esc(s.name.slice(0,1))}</div>`}
-        <div class="title" style="font-size:13px;">${esc(s.name)}</div>
-        <div class="sub" style="justify-content:center;">${s.song_count} 首</div>
-      </div>
-    `).join('');
-  } catch (e) { el.innerHTML = `<div class="empty" style="grid-column:1/-1;">${esc(e.message)}</div>`; }
+    const data = await api('/api/catalog/singers' + (category === 'online' ? '?source=igeba' : ''));
+    if (request !== singerRequest) return;
+    singers = data.items || [];
+    renderSingers();
+  } catch (e) { if (request === singerRequest) el.textContent = e.message; }
 }
 
-function pickSinger(name) {
-  setLibSub('songs');
-  document.getElementById('localSearch').value = name;
-  loadLocalSongs(name);
+function renderSingers(limit = 60) {
+  const el = document.getElementById('singerGrid');
+  const q = document.getElementById('singerQuery').value.trim().toLowerCase();
+  const items = singers.filter(s => (s.name + ' ' + (s.pinyin || '')).toLowerCase().includes(q));
+  el.innerHTML = items.slice(0,limit).map((s,i) => `
+      <button class="singer-card" style="color:inherit" data-singer="${i}">
+        ${s.avatar_url ? `<img class="singer-avatar" src="${esc(s.avatar_url)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="singer-avatar">${esc(s.name.slice(0,1))}</div>`}
+        <div class="title">${esc(s.name)}</div>
+        <div class="sub" style="justify-content:center">${s.song_count} 首</div>
+      </button>`).join('') || '暂无匹配歌手';
+  el.querySelectorAll('[data-singer]').forEach(b => b.onclick = () => {
+    const s = items[b.dataset.singer];
+    if (category === 'online') {
+      document.getElementById('libSingersBox').style.display = 'none';
+      document.getElementById('libChartsBox').style.display = 'block';
+      openChart(s.number, null, s.name);
+    } else {
+      document.getElementById('localSearch').value = s.name;
+      setLibSub('all');
+    }
+  });
+  if (items.length > limit) {
+    const more = document.createElement('button');
+    more.className = 'btn-ghost';
+    more.textContent = '更多歌手';
+    more.onclick = () => renderSingers(limit + 60);
+    el.appendChild(more);
+  }
 }
 
 async function loadCharts() {
@@ -464,7 +521,7 @@ async function loadCharts() {
       return;
     }
     el.innerHTML = items.map(p => `
-      <div class="song-card" onclick="openChart('${esc(p.number)}', ${p.package_type}, '${esc(p.name)}')" style="cursor:pointer;">
+      <div class="song-card" data-number="${esc(p.number)}" data-name="${esc(p.name)}" onclick="openChart(this.dataset.number, ${Number(p.package_type)}, this.dataset.name)" style="cursor:pointer;">
         ${p.picture ? `<img class="cover" src="${esc(p.picture)}" referrerpolicy="no-referrer" loading="lazy" />` : `<div class="cover">🏆</div>`}
         <div class="meta">
           <div class="title">${esc(p.name)}</div>
@@ -476,7 +533,11 @@ async function loadCharts() {
   } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-function backToCharts() { loadCharts(); }
+function backToCharts() {
+  if (category !== 'online') return loadCharts();
+  document.getElementById('libChartsBox').style.display = 'none';
+  document.getElementById('libSingersBox').style.display = 'block';
+}
 
 async function openChart(num, pkgType, name) {
   document.getElementById('chartHeader').style.display = 'flex';
@@ -484,7 +545,8 @@ async function openChart(num, pkgType, name) {
   const el = document.getElementById('chartList');
   el.innerHTML = '<div class="empty">加载榜单歌曲...</div>';
   try {
-    const data = await api(`/api/catalog/playlists/${encodeURIComponent(num)}?package_type=${pkgType}`);
+    document.querySelector('#chartHeader button').textContent = pkgType === null ? '← 返回歌手' : '← 返回榜单';
+    const data = await api(pkgType === null ? `/api/catalog/singers/${encodeURIComponent(num)}/songs` : `/api/catalog/playlists/${encodeURIComponent(num)}?package_type=${pkgType}`);
     const items = data.items || [];
     el.innerHTML = items.map(s => `
       <div class="song-card">
@@ -494,13 +556,13 @@ async function openChart(num, pkgType, name) {
           <div class="sub">
             <span>${esc(s.artist || '')}</span>
             ${s.language ? `<span class="badge">${esc(s.language)}</span>` : ''}
-            ${s.local_song_id ? '<span class="badge ai">本地已有</span>' : ''}
+            ${localBadge(s)}
           </div>
         </div>
         <div class="actions">
           ${s.local_song_id
             ? `<button class="btn-sm" onclick="addSong('${s.local_song_id}')">点歌</button>`
-            : `<button class="btn-sm" onclick="orderIgeba('${/^[0-9]{1,16}$/.test(s.number) ? s.number : ''}')">i歌霸点唱</button><button class="btn-ghost" onclick="jumpOnlineSearch('${esc((s.artist ? s.artist + ' ' : '') + s.title)}')">在线找</button>`}
+            : `<button class="btn-sm" onclick="orderIgeba('${/^[0-9]{1,16}$/.test(s.number) ? s.number : ''}')">i歌霸点唱</button><button class="btn-ghost" data-query="${esc((s.artist ? s.artist + ' ' : '') + s.title)}" onclick="jumpOnlineSearch(this.dataset.query)">在线找</button>`}
         </div>
       </div>
     `).join('');
@@ -537,23 +599,49 @@ async function separateSong(id) {
 }
 
 function setOnlineSource(src) {
+  ++onlineRequest;
   onlineSource = src;
+  document.getElementById('localHits').textContent = '';
   document.getElementById('srcIgeba').classList.toggle('active', src === 'igeba');
   document.getElementById('onlineList').textContent = '';
   window._onlineItems = [];
   document.getElementById('srcBili').classList.toggle('active', src === 'bilibili');
   document.getElementById('srcYT').classList.toggle('active', src === 'youtube');
+  if (document.getElementById('onlineSearch').value.trim()) doOnlineSearch();
+}
+
+function localBadge(item) {
+  if (!item.local_song_id) return '';
+  return '<span class="badge ai">本地已有 · ' + (item.local_media_type === 'video' ? 'MV' : '音频') + '</span>';
+}
+
+async function showLocalHits(q, request) {
+  const el = document.getElementById('localHits');
+  el.textContent = '';
+  try {
+    const data = await api('/api/songs?limit=5&q=' + encodeURIComponent(q));
+    if (request !== onlineRequest || !data.items?.length) return;
+    el.innerHTML = '<h3>本地已有 · 可直接点唱</h3>' + data.items.map(s => `
+      <div class="song-card">
+        <div class="meta">
+          <div class="title">${esc(s.title)}</div>
+          <div class="sub">${esc(s.artist)} <span class="badge ai">${s.media_type === 'video' ? '本地 MV' : '本地音频'}</span></div>
+        </div>
+        <button class="btn-sm" onclick="addSong('${s.id}')">点歌</button>
+      </div>`).join('');
+  } catch (e) { if (request === onlineRequest) toast('本地曲库暂时不可用'); }
 }
 
 async function doOnlineSearch() {
   const q = document.getElementById('onlineSearch').value.trim();
   if (!q) return;
+  const request = ++onlineRequest;
+  showLocalHits(q, request);
   const list = document.getElementById('onlineList');
   list.innerHTML = '<div class="empty">正在搜索 ' + (onlineSource === 'igeba' ? 'i歌霸离线曲库' : onlineSource === 'bilibili' ? 'B站' : 'YouTube') + '...</div>';
   try {
-    const source = onlineSource;
     const data = await api(`/api/online/search?source=${onlineSource}&q=${encodeURIComponent(q)}`);
-    if (source !== onlineSource) return;
+    if (request !== onlineRequest) return;
     if (!data.items || data.items.length === 0) {
       list.innerHTML = '<div class="empty">未找到相关结果</div>';
       return;
@@ -566,15 +654,17 @@ async function doOnlineSearch() {
           <div class="sub">
             <span>${esc(item.uploader || '')}</span>
             <span class="badge">${fmtDur(item.duration)}</span>
+            ${localBadge(item)}
           </div>
         </div>
         <div class="actions">
-          <button class="btn-sm" onclick="downloadOnline(${idx})">${item.source === 'igeba' ? '下载并点唱' : '下载入库'}</button>
+          <button class="btn-sm" onclick="downloadOnline(${idx})">${item.local_song_id ? '点本地' : item.source === 'igeba' ? '下载并点唱' : '下载入库'}</button>
         </div>
       </div>
     `).join('');
     window._onlineItems = data.items;
   } catch (e) {
+    if (request !== onlineRequest) return;
     list.innerHTML = `<div class="empty">搜索失败：${esc(e.message)}</div>`;
   }
 }
@@ -582,6 +672,7 @@ async function doOnlineSearch() {
 async function downloadOnline(idx) {
   const item = (window._onlineItems || [])[idx];
   if (!item) return;
+  if (item.local_song_id) return addSong(item.local_song_id);
   try {
     await api('/api/online/download', {
       method: 'POST',
@@ -847,7 +938,7 @@ async function stopVoiceRecord() {
       const q = data.song || data.search || data.artist;
       switchTab('library');
       document.getElementById('localSearch').value = q;
-      loadLocalSongs(q);
+      setLibSub('all');
     }
   } catch (e) {
     toast(e.message);

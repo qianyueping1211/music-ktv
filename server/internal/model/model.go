@@ -63,13 +63,15 @@ type Task struct {
 }
 
 type OnlineResult struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Uploader  string `json:"uploader"`
-	Duration  int64  `json:"duration"` // seconds
-	Thumbnail string `json:"thumbnail"`
-	URL       string `json:"url"`
-	Source    string `json:"source"` // "bilibili", "youtube" or "igeba"
+	LocalSongID    string `json:"local_song_id,omitempty"`
+	LocalMediaType string `json:"local_media_type,omitempty"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Uploader       string `json:"uploader"`
+	Duration       int64  `json:"duration"` // seconds
+	Thumbnail      string `json:"thumbnail"`
+	URL            string `json:"url"`
+	Source         string `json:"source"` // "bilibili", "youtube" or "igeba"
 }
 
 type Settings struct {

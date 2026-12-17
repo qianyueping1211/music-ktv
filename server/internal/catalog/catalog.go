@@ -312,3 +312,28 @@ func normalizeKey(s string) string {
 func upgradeAvatarURL(u string) string {
 	return strings.ReplaceAll(u, "/w/100/h/100/", "/w/300/h/300/")
 }
+
+// MarkLocalResults preserves CatalogSongs ordering (preferred MV first).
+func MarkLocalResults(items []model.OnlineResult, songs []model.Song) {
+	byURL := make(map[string]int)
+	bySong := make(map[string]int)
+	for i, song := range songs {
+		if song.SourceURL != "" && byURL[song.SourceURL] == 0 {
+			byURL[song.SourceURL] = i + 1
+		}
+		key := localKey(song.Title, song.Artist)
+		if strings.TrimSpace(song.Artist) != "" && bySong[key] == 0 {
+			bySong[key] = i + 1
+		}
+	}
+	for i, item := range items {
+		pos := byURL[item.URL]
+		if pos == 0 {
+			pos = bySong[localKey(item.Title, item.Uploader)]
+		}
+		if pos > 0 {
+			items[i].LocalSongID = songs[pos-1].ID
+			items[i].LocalMediaType = songs[pos-1].MediaType
+		}
+	}
+}
