@@ -45,6 +45,7 @@ class KtvPlayerEngine(
     private var usingDualAudioStems = false
     private var currentSongId: String? = null
     private var currentSongIsVideo = false
+    private var defaultAccompIsTrack0 = false
     private var detectedMultiAudioTracks = false
     val hasMultipleAudioTracks: Boolean get() = detectedMultiAudioTracks
     private var audioMode: String = "original"
@@ -59,6 +60,11 @@ class KtvPlayerEngine(
                 val audioCount = countAudioTracks(tracks)
                 detectedMultiAudioTracks = currentSongIsVideo && audioCount >= 2
                 if (detectedMultiAudioTracks) {
+                    if (usingDualAudioStems) {
+                        usingDualAudioStems = false
+                        vocalPlayer.stop()
+                        vocalPlayer.clearMediaItems()
+                    }
                     applyVideoTrackSelection()
                 }
                 applyAudioProcessorState()
@@ -92,6 +98,9 @@ class KtvPlayerEngine(
     fun loadSong(baseUrl: String, song: Song, playWhenReady: Boolean) {
         currentSongId = song.id
         currentSongIsVideo = song.mediaType == "video"
+        val ext = song.fileExt.lowercase()
+        // Standard KTV MKV/MPG releases (e.g. igeba/Leishi) put Accompaniment on Track 0 and Original on Track 1.
+        defaultAccompIsTrack0 = currentSongIsVideo && (song.source == "igeba" || ext == ".mkv" || ext == ".mpg" || ext == ".mpeg")
         detectedMultiAudioTracks = currentSongIsVideo && song.dualTrackMv
         usingDualAudioStems = song.hasStems && !detectedMultiAudioTracks
 
@@ -200,9 +209,46 @@ class KtvPlayerEngine(
     }
 
     private fun applyVideoTrackSelection() {
+        val groups = primaryPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val tracks = groups.flatMap { group -> (0 until group.length).map { group to it } }
+        if (tracks.size <= 1) return
+
+        // 1. Prefer explicit track labels when present (e.g. our FFmpeg-muxed [DUAL].mp4)
+        var origIdx = -1
+        var accompIdx = -1
+        tracks.forEachIndexed { flatIdx, (group, idx) ->
+            val label = (group.mediaTrackGroup.getFormat(idx).label ?: "").lowercase()
+            if (label.isNotBlank()) {
+                when {
+                    label.contains("accompaniment") || label.contains("karaoke") ||
+                        label.contains("instrumental") || label.contains("伴唱") || label.contains("伴奏") -> {
+                        if (accompIdx < 0) accompIdx = flatIdx
+                    }
+                    label.contains("original") || label.contains("vocal") || label.contains("原唱") -> {
+                        if (origIdx < 0) origIdx = flatIdx
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to standard KTV container convention (MKV/igeba: Track 0 = Accomp, Track 1 = Original)
+        if (origIdx < 0 && accompIdx < 0) {
+            if (defaultAccompIsTrack0) {
+                accompIdx = 0
+                origIdx = 1
+            } else {
+                origIdx = 0
+                accompIdx = 1
+            }
+        } else if (origIdx < 0) {
+            origIdx = if (accompIdx == 0) 1 else 0
+        } else if (accompIdx < 0) {
+            accompIdx = if (origIdx == 0) 1 else 0
+        }
+
         val wantAccomp = audioMode == "accompaniment"
         val swapped = channelMode == "swap_track"
-        val desiredIndex = if (wantAccomp xor swapped) 1 else 0
+        val desiredIndex = if (wantAccomp xor swapped) accompIdx else origIdx
         selectVideoAudioTrack(desiredIndex)
     }
 

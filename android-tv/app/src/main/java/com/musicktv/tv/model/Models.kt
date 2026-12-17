@@ -12,6 +12,7 @@ data class Song(
     val pinyin: String = "",
     val language: String = "",
     val mediaType: String, // "audio" or "video"
+    val fileExt: String = "",
     val durationMs: Long,
     val hasCover: Boolean,
     val hasLyrics: Boolean,
@@ -115,6 +116,7 @@ object JsonParsers {
         pinyin = obj.optString("pinyin", ""),
         language = obj.optString("language", ""),
         mediaType = obj.optString("media_type", "audio"),
+        fileExt = obj.optString("file_ext", ""),
         durationMs = obj.optLong("duration_ms", 0L),
         hasCover = obj.optBoolean("has_cover", false),
         hasLyrics = obj.optBoolean("has_lyrics", false),
