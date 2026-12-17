@@ -98,7 +98,8 @@ fun TvBrowseScreen(
     onLoadPlaylistSongs: suspend (String, Int) -> List<CatalogPlaylistSong>,
     onSearchOnline: suspend (String, String) -> List<OnlineResult>,
     onDownloadOnline: (OnlineResult) -> Unit,
-    onDownloadChartSong: (CatalogPlaylistSong, Boolean) -> Unit,
+    onDownloadChartSong: (CatalogPlaylistSong) -> Unit,
+    onRetryTask: (String) -> Unit,
     onPriorityTask: (String, Boolean) -> Unit,
     onCancelTask: (String) -> Unit,
     onTopQueue: (String) -> Unit,
@@ -111,7 +112,7 @@ fun TvBrowseScreen(
     val rankings = initialTab == "rankings"
     val startTab = when { global -> "library"; rankings -> "charts"; else -> initialTab }
     var activeTab by remember { mutableStateOf(startTab) }
-    val mediaTabs = listOf("library" to "本地曲库", "charts" to "在线 MV", "audio" to "本地音频")
+    val mediaTabs = listOf("online" to "点歌台", "charts" to "歌手点歌", "library" to "本地曲库", "audio" to "本地音频")
     val localMatches = remember(songs, initialQuery) {
         val words = initialQuery.trim().split(Regex("""\s+"""))
         if (!global) songs else songs.filter { song ->
@@ -137,14 +138,14 @@ fun TvBrowseScreen(
     }
     LaunchedEffect(artistQuery) { if (artists.isNotEmpty()) onlineGrid.scrollToItem(0) }
     LaunchedEffect(activeTab) {
-        if (activeTab == "charts" && !rankings && !global && onlineArtists == null) onlineArtists = onOnlineSingers()
+        if (activeTab == "charts" && !rankings && !global && onlineArtists == null) onlineArtists = (onOnlineSingers() + singers.map { it.copy(number = "local:" + it.name) }).distinctBy { it.name }
     }
     var activeChart by remember { mutableStateOf<CatalogPlaylist?>(null) }
     var chartSongs by remember { mutableStateOf<List<CatalogPlaylistSong>>(emptyList()) }
     var loadingChart by remember { mutableStateOf(false) }
 
     var onlineQuery by remember { mutableStateOf(initialQuery) }
-    var onlineSource by remember { mutableStateOf("igeba") }
+    val onlineSource = "auto"
     var onlineResults by remember { mutableStateOf<List<OnlineResult>>(emptyList()) }
     var searchingOnline by remember { mutableStateOf(false) }
 
@@ -171,7 +172,7 @@ fun TvBrowseScreen(
         onlineResults = emptyList()
         searched = false
     }
-    val activeTaskCount = remember(tasks) { tasks.count { it.status == "queued" || it.status == "running" } }
+    val activeTaskCount = remember(tasks) { tasks.count { (it.autoQueue || it.type == "separate") && it.status in listOf("queued","running") } }
     val mobileUrl = "$serverUrl/m/"
     val sidebarQr = remember(mobileUrl) { generateQrBitmap(mobileUrl, 180) }
     var searchRequest by remember {
@@ -186,11 +187,10 @@ fun TvBrowseScreen(
     }
     val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
     val tabFocus = remember {
-        listOf("home", "library", "charts", "audio", "queue").associateWith { FocusRequester() }
+        listOf("home", "online", "library", "charts", "audio", "queue").associateWith { FocusRequester() }
     }
     BackHandler(activeTab == "online" && onlineQuery.isEmpty() && !searched) {
-        activeTab = "charts"
-        tabFocus.getValue("charts").requestFocus()
+        onHome()
     }
     var sidebarFocused by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<String?>(null) }
@@ -256,6 +256,7 @@ fun TvBrowseScreen(
     val langs = remember { listOf("全部", "国语", "粤语", "英语") }
 
     fun countLabel(id: String): String = when (id) {
+        "online" -> if (searched) onlineResults.size.toString() else "搜索"
         "library" -> videos.size.toString()
         "audio" -> audio.size.toString()
         else -> if (!global) onlineArtists?.size?.toString() ?: "歌手" else if (searched) onlineResults.size.toString() else "…"
@@ -329,7 +330,7 @@ fun TvBrowseScreen(
                                     else -> Icons.Filled.Favorite
                                 },
                                 label = title,
-                                selected = !sidebarFocused && (activeTab == id || (id == "charts" && activeTab == "online")),
+                                selected = !sidebarFocused && (activeTab == id),
                                 modifier = Modifier.focusRequester(tabFocus.getValue(id)),
                                 badge = countLabel(id),
                                 onClick = { switchTab(id) }
@@ -621,7 +622,7 @@ fun TvBrowseScreen(
                         if (curChart == null && !rankings) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text("在线 MV", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                Text("歌手点歌", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(value = artistQuery, onValueChange = { artistQuery = it },
                                     modifier = Modifier.weight(1f), singleLine = true,
                                     placeholder = { Text("查找歌手或拼音首字母", color = AppleTvColors.TextSecondary) },
@@ -648,10 +649,10 @@ fun TvBrowseScreen(
                                                 if (idx % 4 == 0) left = tabFocus.getValue("charts")
                                             },
                                             onClick = {
-                                                pendingFocus = "chartSong"
-                                                activeChart = CatalogPlaylist(artist.number, 0, artist.name, "", "", artist.songCount)
-                                                loadingChart = true
-                                                chartSongs = emptyList()
+                                                onlineQuery = artist.name
+                                                onlineResults = emptyList()
+                                                searchRequest = onlineSource to artist.name
+                                                activeTab = "online"
                                             })
                                     }
                                 }
@@ -762,7 +763,7 @@ fun TvBrowseScreen(
                                                         )
                                                     }
                                                 }
-                                                val local = cs.localSongId.isNotBlank()
+                                                val local = cs.localSongId.isNotBlank() && cs.localMediaType != "audio"
                                                 val status = orderLabels[cs.localSongId]
                                                 // Keep the primary action in one column, even when a row has no alternate.
                                                 AppleTvFocusButton(
@@ -778,19 +779,13 @@ fun TvBrowseScreen(
                                                     padding = PaddingValues(10.dp, 9.dp),
                                                     onClick = {
                                                         if (status != null) Unit else if (local) onPickSongId(cs.localSongId, cs.title)
-                                                        else onDownloadChartSong(cs, true)
+                                                        else onDownloadChartSong(cs)
                                                     }
                                                 )
                                                 Spacer(Modifier.width(10.dp))
-                                                if (!local || cs.localMediaType == "audio") {
-                                                    AppleTvFocusButton(
-                                                        modifier = Modifier.width(92.dp),
-                                                        text = if (local) "在线 MV" else "B站备选",
-                                                        fontSize = 14.sp, padding = PaddingValues(8.dp, 9.dp),
-                                                        onClick = { onDownloadChartSong(cs, local) }
-                                                    )
-                                                } else {
-                                                    Spacer(Modifier.width(92.dp))
+                                                if (cs.localMediaType == "audio") {
+                                                    AppleTvFocusButton("本地音频", { if (status == null) onPickSongId(cs.localSongId,cs.title) },
+                                                        fontSize = 14.sp, padding = PaddingValues(8.dp,9.dp))
                                                 }
                                             }
                                         }
@@ -814,23 +809,16 @@ fun TvBrowseScreen(
                         }
                         CloudStage(
                             orderLabel = { orderLabels[it] },
-                            global = global, source = onlineSource, query = onlineQuery, results = onlineResults,
+                            global = global, query = onlineQuery, results = onlineResults,
                             searching = searchingOnline, searched = searched, charts = featured,
                             index = pick, songs = suggestions, loading = loadingSuggestions,
                             singers = singers, tasks = tasks, playing = curSong != null,
                             onText = { onlineQuery = it; clearSearch() },
-                            onSource = {
-                                onlineSource = it
-                                clearSearch()
-                                if (onlineQuery.isNotBlank()) submit(onlineQuery)
-                            },
+
                             onSearch = ::submit, onChart = { pick = it },
                             onSong = { song ->
-                                when {
-                                    song.localSongId.isNotBlank() -> onPickSongId(song.localSongId, song.title)
-                                    onlineSource == "igeba" -> onDownloadChartSong(song, true)
-                                    else -> submit("${song.artist} ${song.title}".trim())
-                                }
+                                if (song.localSongId.isNotBlank() && song.localMediaType != "audio") onPickSongId(song.localSongId, song.title)
+                                else onDownloadChartSong(song)
                             },
                             onDownload = { if (it.localSongId.isNotBlank()) onPickSongId(it.localSongId, it.title) else onDownloadOnline(it) }
                         )
@@ -863,6 +851,7 @@ fun TvBrowseScreen(
                             current = roomState.current,
                             tasks = tasks,
                             onCancel = onCancelTask,
+                            onRetry = onRetryTask,
                             onPriority = onPriorityTask,
                             queue = roomState.queue,
                             onTop = onTopQueue,
@@ -984,7 +973,7 @@ private fun AppleKtvSongRowCard(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "AI双轨",
+                                text = if (song.dualTrackMv) "双音轨" else "伴奏就绪",
                                 color = if (focused) Color.White else Color(0xFF63E688),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -1137,12 +1126,14 @@ private fun TvQueueList(
     tasks: List<TaskItem>,
     onPriority: (String, Boolean) -> Unit,
     onCancel: (String) -> Unit,
+    onRetry: (String) -> Unit,
     queue: List<QueueItem>,
     onTop: (String) -> Unit,
     onRemove: (String) -> Unit
 ) {
-    val active = tasks.filter { it.status == "running" || it.status == "queued" }
-    val failed = tasks.distinctBy { it.title }.filter { it.status == "failed" && it.updatedAt > System.currentTimeMillis() - 30 * 60_000L }.take(3)
+    val orders = tasks.filter { it.autoQueue || it.type == "separate" }
+    val active = orders.filter { it.status == "running" || it.status == "queued" }
+    val failed = orders.distinctBy { it.type to it.title }.filter { it.status == "failed" && it.updatedAt > System.currentTimeMillis() - 30 * 60_000L }.take(3)
     if (queue.isEmpty() && active.isEmpty() && failed.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("当前队列为空，去「点歌台」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
@@ -1246,8 +1237,11 @@ private fun TvQueueList(
             }
         }
         items(failed, key = { "failed-" + it.id }) { task ->
-            Text("处理失败 · ${task.title}    ${task.message}", color = Color(0xFFFFA3AE),
-                fontSize = 15.sp, modifier = Modifier.padding(12.dp), maxLines = 2)
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("处理失败 · ${task.title}    ${task.message}", color = Color(0xFFFFA3AE),
+                    fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                AppleTvFocusButton("重试", { onRetry(task.id) })
+            }
         }
     }
 }

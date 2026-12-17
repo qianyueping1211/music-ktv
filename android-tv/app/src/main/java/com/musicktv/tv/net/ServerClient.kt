@@ -210,7 +210,7 @@ class ServerClient(private val scope: CoroutineScope) {
         try {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             val req = Request.Builder().url("$baseUrl/api/online/search?source=$source&q=$encoded").build()
-            http.newCall(req).execute().use { resp ->
+            http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("items") ?: return@withContext emptyList()
                 (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(JsonParsers::parseOnlineResult) }
@@ -260,6 +260,14 @@ class ServerClient(private val scope: CoroutineScope) {
         runCatching {
             val body = JSONObject().put("priority", priority).toString().toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("$baseUrl/api/tasks/$taskId/priority").post(body).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun retryTask(taskId: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = "{}".toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/tasks/$taskId/retry").post(body).build()
             http.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }

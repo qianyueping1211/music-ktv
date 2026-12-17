@@ -56,7 +56,9 @@ data class OnlineResult(
     val thumbnail: String,
     val url: String,
     val source: String,
-    val localSongId: String = ""
+    val localSongId: String = "",
+    val localMediaType: String = "",
+    val dualTrackMv: Boolean = false
 )
 
 data class TaskItem(
@@ -162,6 +164,8 @@ object JsonParsers {
         thumbnail = obj.optString("thumbnail", ""),
         url = obj.optString("url", ""),
         localSongId = obj.optString("local_song_id", ""),
+        localMediaType = obj.optString("local_media_type", ""),
+        dualTrackMv = obj.optBoolean("dual_track_mv", false),
         source = obj.optString("source", "bilibili")
     )
 

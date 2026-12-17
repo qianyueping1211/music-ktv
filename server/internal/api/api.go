@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
+	mux.HandleFunc("POST /api/tasks/{id}/retry", s.handleRetry)
 	mux.HandleFunc("POST /api/tasks/{id}/priority", s.handleTaskPriority)
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", s.handleCancelTask)
 	mux.HandleFunc("POST /api/internal/task-callback", s.handleTaskCallback)
@@ -310,6 +311,10 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := r.URL.Query().Get("source")
+	if source == "auto" {
+		s.unifiedSearch(w, r, q)
+		return
+	}
 	if source == "igeba" {
 		items, err := s.catalog.Igeba(q, false)
 		if err != nil {
@@ -325,7 +330,11 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 	cfg, _ := s.store.GetSettings()
 	proxy := ""
 	if source == "youtube" {
-		proxy = cfg.YouTubeProxy
+		proxy = youtubeProxy(cfg)
+		if proxy == "" {
+			writeErr(w, 400, "请先启用 YouTube 并配置代理")
+			return
+		}
 	}
 	items, err := s.worker.Search(q, source, 12, proxy)
 	if err != nil {
@@ -347,20 +356,59 @@ func (s *Server) writeSearchResults(w http.ResponseWriter, items []model.OnlineR
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
-func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		URL          string `json:"url"`
-		Title        string `json:"title"`
-		Artist       string `json:"artist"`
-		Source       string `json:"source"`
-		AutoSeparate *bool  `json:"auto_separate"`
-		AutoQueue    bool   `json:"auto_queue"`
+type downloadOrder struct {
+	URL          string `json:"url"`
+	Title        string `json:"title"`
+	Artist       string `json:"artist"`
+	Source       string `json:"source"`
+	AutoSeparate *bool  `json:"auto_separate"`
+	AutoQueue    bool   `json:"auto_queue"`
+}
+
+func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
+	kind, raw, id, err := s.store.FailedOrder(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, 409, "任务已变化")
+		return
 	}
+	if id != "" {
+		if song, _ := s.store.GetSong(id); song != nil {
+			if kind == "separate" {
+				task, e := s.enqueueSeparation(song)
+				if e != nil {
+					writeErr(w, 502, "提交失败")
+					return
+				}
+				writeJSON(w, 202, task)
+				return
+			}
+			state, _ := s.room.TryAddSong(*song, "重新点唱", false)
+			writeJSON(w, 200, state)
+			return
+		}
+	}
+	var body downloadOrder
+	if json.Unmarshal([]byte(raw), &body) != nil || !body.AutoQueue || body.URL == "" {
+		writeErr(w, 409, "旧任务没有保存来源，请重新搜歌")
+		return
+	}
+	s.startOrder(w, body)
+}
+
+func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
+	var body downloadOrder
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.URL == "" {
 		writeErr(w, http.StatusBadRequest, "url is required")
 		return
 	}
+	s.startOrder(w, body)
+}
+func (s *Server) startOrder(w http.ResponseWriter, body downloadOrder) {
 	cfg, _ := s.store.GetSettings()
+	if body.Source == "youtube" && youtubeProxy(cfg) == "" {
+		writeErr(w, 400, "请先启用 YouTube 并配置代理")
+		return
+	}
 	if body.Source == "igeba" {
 		items, err := s.catalog.Igeba(strings.TrimPrefix(body.URL, "igeba:"), true)
 		if err != nil || len(items) != 1 || items[0].URL != body.URL {
@@ -384,7 +432,15 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 		Title:     body.Title,
 		Source:    body.Source,
 	}
-	_ = s.store.UpsertTask(task)
+	raw, _ := json.Marshal(body)
+	if err := s.store.SaveOrder(task, string(raw)); err != nil {
+		if strings.Contains(err.Error(), "one_active_order") {
+			writeErr(w, 409, "该歌曲已在准备中")
+			return
+		}
+		writeErr(w, 500, "无法保存下载任务")
+		return
+	}
 	s.room.BroadcastEvent("task_update", task)
 
 	proxy := ""
@@ -392,7 +448,7 @@ func (s *Server) handleOnlineDownload(w http.ResponseWriter, r *http.Request) {
 	if body.Source == "bilibili" {
 		cookie = cfg.BilibiliCookie
 	} else if body.Source == "youtube" {
-		proxy = cfg.YouTubeProxy
+		proxy = youtubeProxy(cfg)
 	}
 
 	err := s.worker.StartDownload(workerclient.DownloadRequest{
@@ -632,6 +688,13 @@ func (s *Server) reconcileOnce(cutoff int64) error {
 		event, ok := snapshot[task.ID]
 		if !ok {
 			continue
+		}
+		if event == nil && task.Type == "download" && task.SongID != "" {
+			if song, _ := s.store.GetSong(task.SongID); song != nil {
+				if info, e := os.Stat(song.FilePath); e == nil && info.Size() > 0 {
+					event = &workerEvent{JobID: task.ID, Type: task.Type, SongID: song.ID, Status: "completed", Progress: 100, Message: "已核实本地入库"}
+				}
+			}
 		}
 		if event == nil {
 			event = &workerEvent{JobID: task.ID, Type: task.Type, Status: "failed", Progress: task.Progress,

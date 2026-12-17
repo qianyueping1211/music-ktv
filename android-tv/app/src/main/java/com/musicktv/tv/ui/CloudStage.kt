@@ -52,31 +52,28 @@ private fun Choice(modifier: Modifier, selected: Boolean = false, onClick: () ->
 @Composable
 internal fun CloudStage(
     orderLabel: (String) -> String?,
-    global: Boolean, source: String, query: String, results: List<OnlineResult>, searching: Boolean, searched: Boolean,
+    global: Boolean, query: String, results: List<OnlineResult>, searching: Boolean, searched: Boolean,
     charts: List<CatalogPlaylist>, index: Int, songs: List<CatalogPlaylistSong>, loading: Boolean,
     singers: List<SingerItem>, tasks: List<TaskItem>, playing: Boolean,
-    onText: (String) -> Unit, onSource: (String) -> Unit, onSearch: (String) -> Unit,
+    onText: (String) -> Unit, onSearch: (String) -> Unit,
     onChart: (Int) -> Unit, onSong: (CatalogPlaylistSong) -> Unit, onDownload: (OnlineResult) -> Unit
 ) {
     val focus = LocalFocusManager.current
     val pending = tasks.filter { it.status == "running" || it.status == "queued" }.map { it.title }.toSet()
     val grid = rememberLazyGridState()
-    LaunchedEffect(source, index, searched, results) { grid.scrollToItem(0) }
+    LaunchedEffect(index, searched, results) { grid.scrollToItem(0) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (global) "在线匹配" else "在线搜歌", modifier = Modifier.weight(1f), color = Color.White,
-                fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            listOf("igeba" to "i歌霸", "bilibili" to "B 站").forEach { (id, name) ->
-                AppleTvFocusButton(if (source == id) "✓  $name" else name, { if (id != source) onSource(id) },
-                    accent = source == id, padding = PaddingValues(16.dp, 7.dp))
-            }
+            Text("点歌台", modifier = Modifier.weight(1f), color = Color.White,
+            fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("优先匹配本地 MV", color = AppleTvColors.TextSecondary, fontSize = 14.sp)
         }
         if (!global) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField(value = query, onValueChange = onText, modifier = Modifier.weight(1f),
                 singleLine = true, shape = RoundedCornerShape(16.dp),
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = Color.White) },
-                placeholder = { Text(if (source == "igeba") "歌名、歌手或拼音首字母" else "搜索 B 站歌曲或 MV",
+                placeholder = { Text("搜歌名、歌手或拼音首字母",
                     color = AppleTvColors.TextSecondary, maxLines = 1) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
@@ -113,7 +110,7 @@ internal fun CloudStage(
         }
         val hint = when {
             searching -> "正在搜索…"
-            searched && results.isEmpty() -> "没有匹配的歌曲，换个关键词或歌源试试"
+            searched && results.isEmpty() -> "没有匹配的歌曲，换个关键词试试"
             searched -> "搜索结果  ·  ${results.size} 首"
             loading -> "正在读取榜单…"
             songs.isEmpty() -> "按歌手搜索"
@@ -123,7 +120,7 @@ internal fun CloudStage(
             Text(hint, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold,
                 fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!searching && (results.isNotEmpty() || songs.isNotEmpty()))
-                Text(if (!searched && source == "bilibili") "选择歌曲匹配 MV" else "确认点歌  ·  已点歌单查看进度",
+                Text("确认点歌  ·  已点歌单查看进度",
                     color = AppleTvColors.TextSecondary, fontSize = 13.sp)
         }
         LazyVerticalGrid(columns = GridCells.Fixed(2), state = grid, modifier = Modifier.weight(1f),
@@ -132,11 +129,19 @@ internal fun CloudStage(
             when {
                 searching -> Unit
                 searched -> itemsIndexed(results) { i, item ->
-                    CloudSong(i, item.title, item.uploader, item.thumbnail, item.title in pending, item.localSongId.isNotBlank(), orderLabel(item.localSongId)) { onDownload(item) }
+                    val origin = when {
+                    item.localMediaType == "audio" -> "本地音频"
+                    item.dualTrackMv -> "本地 MV · 双音轨"
+                    item.localSongId.isNotBlank() -> "本地 MV"
+                    item.source == "bilibili" -> "B站"
+                    item.source == "youtube" -> "YouTube"
+                    else -> "i歌霸 MV"
+                }
+                CloudSong(i, item.title, listOf(item.uploader, origin).filter { it.isNotBlank() }.joinToString(" · "), item.thumbnail, item.localSongId.isBlank() && item.title in pending, false, orderLabel(item.localSongId)) { onDownload(item) }
                 }
                 loading -> Unit
                 songs.isNotEmpty() -> itemsIndexed(songs) { i, song ->
-                    CloudSong(i, song.title, song.artist, null, song.title in pending, song.localSongId.isNotBlank(), orderLabel(song.localSongId)) { onSong(song) }
+                    CloudSong(i, song.title, song.artist, null, song.localMediaType != "video" && song.title in pending, song.localMediaType == "video", orderLabel(song.localSongId)) { onSong(song) }
                 }
                 else -> itemsIndexed(singers.take(12)) { i, singer ->
                     CloudSong(i, singer.name, "搜索歌曲", singer.avatarUrl, false, false, null) { onSearch(singer.name) }

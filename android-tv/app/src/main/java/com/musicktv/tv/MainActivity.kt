@@ -386,25 +386,18 @@ class MainActivity : ComponentActivity() {
                                     client.refreshTasks()
                                 }
                             },
-                            onDownloadChartSong = { cs, useIgeba ->
+                            onDownloadChartSong = { cs ->
                                 lifecycleScope.launch {
-                                    if (useIgeba) {
-                                        val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
-                                        client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "提交失败，请检查曲库")
-                                        client.refreshTasks()
-                                        return@launch
-                                    }
-                                    val q = listOf(cs.artist, cs.title).filter { it.isNotBlank() }.joinToString(" ")
-                                    client.showVoiceBanner("正在为「${cs.title}」匹配 B站 KTV 源...")
-                                    val found = client.searchOnline(q, "bilibili")
-                                    val best = found.firstOrNull()
-                                    if (best == null) {
-                                        client.showVoiceBanner("未找到「${cs.title}」的在线源")
-                                    } else {
-                                        val ok = client.startOnlineDownload(best.url, cs.title, cs.artist, "bilibili", autoQueue = true)
-                                        client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "下载提交失败")
-                                        client.refreshTasks()
-                                    }
+                                    val ok = client.startOnlineDownload("igeba:${cs.number}", cs.title, cs.artist, "igeba", autoQueue = true)
+                                    client.showVoiceBanner(if (ok) "已加入歌单 · ${cs.title}" else "请在已点中查看任务状态")
+                                    client.refreshTasks()
+                                }
+                            },
+                            onRetryTask = { id ->
+                                lifecycleScope.launch {
+                                    val ok = client.retryTask(id)
+                                    client.showVoiceBanner(if (ok) "已重新点唱" else "重试失败，请重新搜歌")
+                                    client.refreshTasks()
                                 }
                             },
                             onPriorityTask = { id, priority ->
@@ -435,12 +428,12 @@ class MainActivity : ComponentActivity() {
                             previewTitle = preview?.title,
                             preparing = starting || (loadingSongs && preview == null),
                             queueCount = roomState.queue.size + (if (roomState.current == null) 0 else 1) +
-                                tasks.count { it.status == "queued" || it.status == "running" },
+                                tasks.count { (it.autoQueue || it.type == "separate") && it.status in listOf("queued","running") },
                             onPlayer = {
                                 when {
                                     roomState.current != null -> page = Page.PLAYER
                                     starting -> Unit
-                                    preview == null -> browse("charts")
+                                    preview == null -> browse("online")
                                     else -> {
                                         starting = true
                                         lifecycleScope.launch {
@@ -478,7 +471,7 @@ class MainActivity : ComponentActivity() {
                             durationMs = durationMs,
                             engine = engine,
                             showControls = showControls,
-                            pendingCount = tasks.count { it.status == "queued" || it.status == "running" },
+                            pendingCount = tasks.count { (it.autoQueue || it.type == "separate") && it.status in listOf("queued","running") },
                             onQueue = { browse("queue") },
                             onTogglePlay = { client.sendControl("toggle_play") },
                             onReplay = { client.sendControl("replay") },

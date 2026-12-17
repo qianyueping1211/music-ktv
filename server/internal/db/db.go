@@ -103,6 +103,17 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
+	if err := s.db.QueryRow("SELECT count(*) FROM pragma_table_info('tasks') WHERE name='order_data'").Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		if _, err := s.db.Exec("ALTER TABLE tasks ADD COLUMN order_data TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_order ON tasks(json_extract(order_data,'$.url')) WHERE order_data!='' AND status IN ('queued','running') AND auto_queue=1"); err != nil {
+		return err
+	}
 	// Non-destructive column migration for existing DBs
 	_, _ = s.db.Exec(`ALTER TABLE songs ADD COLUMN language TEXT NOT NULL DEFAULT ''`)
 	return nil
@@ -222,8 +233,8 @@ func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.S
 	q := strings.TrimSpace(strings.ToLower(query))
 	if q != "" {
 		like := "%" + q + "%"
-		where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ? OR LOWER(language) LIKE ?)`)
-		args = append(args, like, like, like, like, like, like)
+		where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ? OR LOWER(language) LIKE ? OR LOWER(artist || ' ' || title) LIKE ? OR LOWER(title || ' ' || artist) LIKE ?)`)
+		args = append(args, like, like, like, like, like, like, like, like)
 	}
 	if mediaType == "audio" || mediaType == "video" {
 		where = append(where, `media_type = ?`)
@@ -277,15 +288,23 @@ func (s *Store) SetSongLyrics(id string, hasLyrics bool) error {
 	return err
 }
 
-func (s *Store) UpsertTask(t model.Task) error {
+func (s *Store) UpsertTask(t model.Task) error { return s.SaveOrder(t, "") }
+
+func (s *Store) FailedOrder(id string) (string, string, string, error) {
+	var kind, raw, song string
+	err := s.db.QueryRow("SELECT type,order_data,song_id FROM tasks WHERE id=? AND status='failed'", id).Scan(&kind, &raw, &song)
+	return kind, raw, song, err
+}
+
+func (s *Store) SaveOrder(t model.Task, raw string) error {
 	now := time.Now().UnixMilli()
 	if t.CreatedAt == 0 {
 		t.CreatedAt = now
 	}
 	t.UpdatedAt = now
 	_, err := s.db.Exec(`
-		INSERT INTO tasks (id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO tasks (id, type, status, progress, message, song_id, title, source, created_at, updated_at, auto_queue,order_data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status=excluded.status,
 			progress=excluded.progress,
@@ -293,7 +312,7 @@ func (s *Store) UpsertTask(t model.Task) error {
 			song_id=CASE WHEN excluded.song_id != '' THEN excluded.song_id ELSE tasks.song_id END,
 			title=CASE WHEN excluded.title != '' THEN excluded.title ELSE tasks.title END,
 			updated_at=excluded.updated_at
-	`, t.ID, t.Type, t.Status, t.Progress, t.Message, t.SongID, t.Title, t.Source, t.CreatedAt, t.UpdatedAt, t.AutoQueue)
+	`, t.ID, t.Type, t.Status, t.Progress, t.Message, t.SongID, t.Title, t.Source, t.CreatedAt, t.UpdatedAt, t.AutoQueue, raw)
 	return err
 }
 

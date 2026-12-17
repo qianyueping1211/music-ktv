@@ -64,6 +64,8 @@ type Task struct {
 }
 
 type OnlineResult struct {
+	DualTrackMV    bool   `json:"dual_track_mv,omitempty"`
+	HasStems       bool   `json:"has_stems,omitempty"`
 	LocalSongID    string `json:"local_song_id,omitempty"`
 	LocalMediaType string `json:"local_media_type,omitempty"`
 	ID             string `json:"id"`

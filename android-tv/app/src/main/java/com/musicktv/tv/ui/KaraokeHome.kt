@@ -152,8 +152,8 @@ internal fun KaraokeHome(
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                val titles = listOf("本地曲库", "在线 MV", "本地音频", "歌手点歌", "语音点歌")
-                val subtitles = listOf("$videoCount 首 MV", "按歌手选歌", "$audioCount 首歌曲", "$singers 位歌手", "说出想唱的歌")
+                val titles = listOf("点歌台", "本地曲库", "本地音频", "歌手点歌", "语音点歌")
+                val subtitles = listOf("搜歌曲 · 看榜单", "$videoCount 首 MV", "$audioCount 首歌曲", "按歌手选歌", "说出想唱的歌")
                 val tones = listOf(0xFF9058E4,0xFFF6734A,0xFF308BD8,0xFFE63770,0xFF149C93)
                 titles.forEachIndexed { index, title ->
                     val tone = Color(tones[index])
@@ -166,10 +166,10 @@ internal fun KaraokeHome(
                         } else false
                     }, listOf(tone.copy(alpha = .58f), Color(0xFF171622)), {
                         when (index) {
-                            0 -> onOpen("library")
-                            1 -> onOpen("charts")
+                            0 -> onOpen("online")
+                            1 -> onOpen("library")
                             2 -> onOpen("audio")
-                            3 -> onOpen("singers")
+                            3 -> onOpen("charts")
                             else -> onVoiceClick()
                         }
                     }) {
@@ -204,7 +204,7 @@ internal fun KaraokeHome(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                AppleTvFocusButton("↓   第二屏   ·   i歌霸精选榜单   $charts", { onOpen("rankings") },
+                AppleTvFocusButton("↓   第二屏   ·   热门榜单   $charts", { onOpen("rankings") },
                     fontSize = 14.sp, padding = PaddingValues(20.dp, 6.dp))
             }
         }
