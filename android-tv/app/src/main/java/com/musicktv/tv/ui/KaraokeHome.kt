@@ -7,11 +7,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -98,17 +93,13 @@ private fun Tile(modifier: Modifier, colors: List<Color>, click: () -> Unit, con
 internal fun KaraokeHome(
     currentTitle: String?, previewTitle: String?, preparing: Boolean, queueCount: Int, onPlayer: () -> Unit,
     serverUrl: String, connected: Boolean, isListening: Boolean, voiceBanner: String?,
-    searchText: String, onText: (String) -> Unit, videoCount: Int, audioCount: Int,
+    videoCount: Int, audioCount: Int,
     singers: Int, charts: Int, onOpen: (String) -> Unit,
     onVoiceClick: () -> Unit, onChangeServer: () -> Unit
 ) {
     val first = remember { FocusRequester() }
     val firstCategory = remember { FocusRequester() }
     val input = androidx.compose.ui.platform.LocalInputModeManager.current
-    val searchFocus = remember { FocusRequester() }
-    val interaction = remember { MutableInteractionSource() }
-    val editing by interaction.collectIsFocusedAsState()
-    val submit = { if (searchText.isBlank()) searchFocus.requestFocus() else onOpen("search") }
     val qr = remember(serverUrl) { generateQrBitmap("$serverUrl/m/", 432) }
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     var initialFocus by remember { mutableStateOf(true) }
@@ -125,25 +116,7 @@ internal fun KaraokeHome(
             verticalArrangement = Arrangement.spacedBy(17.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RoomMark()
-                BasicTextField(
-                    value = searchText, onValueChange = onText, singleLine = true,
-                    interactionSource = interaction, textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    modifier = Modifier.weight(1f).padding(horizontal = 16.dp).focusRequester(searchFocus)
-                        .background(Color.White.copy(.10f), RoundedCornerShape(24.dp))
-                        .border(2.dp, if (editing) Color.White else Color.Transparent, RoundedCornerShape(24.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    decorationBox = { field ->
-                        Box {
-                            if (searchText.isEmpty()) Text("搜歌名、歌手或拼音", color = Color(0xFFCDCBD6), fontSize = 16.sp, maxLines = 1)
-                            field()
-                        }
-                    }
-                )
-                AppleTvFocusButton("搜索", { submit() }, accent = true, modifier = Modifier.padding(end = 12.dp),
-                    padding = PaddingValues(16.dp, 8.dp))
+                Spacer(Modifier.weight(1f))
                 AppleTvFocusButton("已点歌单 · $queueCount", { onOpen("queue") },
                     modifier = Modifier.padding(end = 12.dp), padding = PaddingValues(15.dp, 8.dp))
                 Text(if (connected) "已连接" else "连接中", color = if (connected) Color(0xFF80F3C6) else Color.White,
@@ -153,7 +126,7 @@ internal fun KaraokeHome(
                 UpdateButton(serverUrl)
             }
             Row(Modifier.weight(1.65f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory; up = searchFocus },
+                Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory },
                     listOf(Color(0xFF871455), Color(0xFFEA385F), Color(0xFF5328A4)), onPlayer) {
                     StageArt()
                     Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.68f).padding(start = 32.dp),

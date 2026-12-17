@@ -74,8 +74,9 @@ jobs:
           gradle assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk"
           tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          "$tools" verify --print-certs app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/certs.txt"
-          grep -ix 'Signer #1 certificate SHA-256 digest: e803e5cee0fada3411c34ac581de60ef66ff0f9676480b49b694fb737de8c822' "$RUNNER_TEMP/certs.txt"
+          "$tools" verify --print-certs --print-certs-pem app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/certs.txt"
+          fingerprint="$(openssl x509 -in "$RUNNER_TEMP/certs.txt" -outform DER | sha256sum | cut -d ' ' -f1)"
+          test "$fingerprint" = "e803e5cee0fada3411c34ac581de60ef66ff0f9676480b49b694fb737de8c822" || { echo "::error::Unexpected signing certificate $fingerprint"; exit 1; }
 
       - name: Build Installable Debug APK (no keystore secret needed)
         if: steps.sign.outputs.signed != 'true'
