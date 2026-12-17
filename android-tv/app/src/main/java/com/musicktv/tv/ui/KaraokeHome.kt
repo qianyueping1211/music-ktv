@@ -148,7 +148,9 @@ internal fun KaraokeHome(
                     modifier = Modifier.padding(end = 12.dp), padding = PaddingValues(15.dp, 8.dp))
                 Text(if (connected) "已连接" else "连接中", color = if (connected) Color(0xFF80F3C6) else Color.White,
                     fontSize = 14.sp, modifier = Modifier.padding(end = 14.dp))
-                AppleTvFocusButton("连接设置", onChangeServer, padding = PaddingValues(15.dp, 8.dp))
+                AppleTvFocusButton("连接设置", onChangeServer, padding = PaddingValues(12.dp, 8.dp))
+                Spacer(Modifier.width(8.dp))
+                UpdateButton(serverUrl)
             }
             Row(Modifier.weight(1.65f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Tile(Modifier.weight(2.55f).fillMaxHeight().focusRequester(first).focusProperties { down = firstCategory; up = searchFocus },

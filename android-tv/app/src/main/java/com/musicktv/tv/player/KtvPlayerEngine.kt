@@ -1,6 +1,9 @@
 package com.musicktv.tv.player
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -46,10 +49,31 @@ class KtvPlayerEngine(
     private var currentSongId: String? = null
     private var currentSongIsVideo = false
     private var defaultAccompIsTrack0 = false
-    private var detectedMultiAudioTracks = false
+    private var detectedMultiAudioTracks by mutableStateOf(false)
+    private val mapping = context.getSharedPreferences("local_mv_original", Context.MODE_PRIVATE)
+    private var localSongKey: String? = null
+    private var selectedIndex by mutableStateOf(-1)
+    private var originalIndex by mutableStateOf<Int?>(null)
+    private var localPair by mutableStateOf(false)
+    val canMarkOriginal get() = localPair && selectedIndex in 0..1 && channelMode != "swap_track"
+    val localModeLabel: String?
+        get() = when {
+            !localPair -> null
+            selectedIndex < 0 -> "切换中"
+            originalIndex == null -> "音轨 ${selectedIndex + 1}"
+            selectedIndex == originalIndex -> "原唱"
+            else -> "纯伴奏"
+        }
+
+    fun markCurrentOriginal() {
+        val key = localSongKey ?: return
+        if (!canMarkOriginal) return
+        mapping.edit().putInt(key, selectedIndex).apply()
+        originalIndex = selectedIndex
+    }
     val hasMultipleAudioTracks: Boolean get() = detectedMultiAudioTracks
     private var audioMode: String = "original"
-    private var channelMode: String = "auto"
+    private var channelMode by mutableStateOf("auto")
     private var pitchSemitones: Int = 0
     private var masterVolume: Float = 0.85f
     private var vocalVolume: Float = 1.0f
@@ -57,14 +81,20 @@ class KtvPlayerEngine(
     init {
         primaryPlayer.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
-                val audioCount = countAudioTracks(tracks)
-                detectedMultiAudioTracks = currentSongIsVideo && audioCount >= 2
+                val audio = playableAudio(tracks)
+                detectedMultiAudioTracks = currentSongIsVideo && audio.size >= 2
+                localPair = localSongKey != null && audio.size == 2
+                selectedIndex = audio.indexOfFirst { (group, index) -> group.isTrackSelected(index) }
+                originalIndex = if (localPair) LocalMvTracks.identify(
+                    audio.map { (group, index) -> group.getTrackFormat(index).label },
+                    localSongKey?.let { mapping.getInt(it, -1) }
+                ) else null
+                if (detectedMultiAudioTracks && usingDualAudioStems) {
+                    usingDualAudioStems = false
+                    vocalPlayer.stop()
+                    vocalPlayer.clearMediaItems()
+                }
                 if (detectedMultiAudioTracks) {
-                    if (usingDualAudioStems) {
-                        usingDualAudioStems = false
-                        vocalPlayer.stop()
-                        vocalPlayer.clearMediaItems()
-                    }
                     applyVideoTrackSelection()
                 }
                 applyAudioProcessorState()
@@ -99,8 +129,13 @@ class KtvPlayerEngine(
         currentSongId = song.id
         currentSongIsVideo = song.mediaType == "video"
         val ext = song.fileExt.lowercase()
-        // Standard KTV MKV/MPG releases (e.g. igeba/Leishi) put Accompaniment on Track 0 and Original on Track 1.
-        defaultAccompIsTrack0 = currentSongIsVideo && (song.source == "igeba" || ext == ".mkv" || ext == ".mpg" || ext == ".mpeg")
+        defaultAccompIsTrack0 = currentSongIsVideo && (song.source == "igeba" || ext in setOf(".mkv", ".mpg", ".mpeg"))
+        localSongKey = if (currentSongIsVideo && song.source in setOf("local", "local_ktv")) {
+            "$baseUrl/${song.id}"
+        } else null
+        localPair = false
+        originalIndex = null
+        selectedIndex = -1
         detectedMultiAudioTracks = currentSongIsVideo && song.dualTrackMv
         usingDualAudioStems = song.hasStems && !detectedMultiAudioTracks
 
@@ -134,6 +169,8 @@ class KtvPlayerEngine(
 
     fun clear() {
         currentSongId = null
+        localSongKey = null
+        localPair = false
         currentSongIsVideo = false
         detectedMultiAudioTracks = false
         usingDualAudioStems = false
@@ -209,8 +246,7 @@ class KtvPlayerEngine(
     }
 
     private fun applyVideoTrackSelection() {
-        val groups = primaryPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val tracks = groups.flatMap { group -> (0 until group.length).map { group to it } }
+        val tracks = playableAudio(primaryPlayer.currentTracks)
         if (tracks.size <= 1) return
 
         // 1. Prefer explicit track labels when present (e.g. our FFmpeg-muxed [DUAL].mp4)
@@ -248,17 +284,18 @@ class KtvPlayerEngine(
 
         val wantAccomp = audioMode == "accompaniment"
         val swapped = channelMode == "swap_track"
-        val desiredIndex = if (wantAccomp xor swapped) accompIdx else origIdx
+        val desiredIndex = if (localPair && originalIndex != null) {
+            LocalMvTracks.target(originalIndex, wantAccomp, swapped)
+        } else if (wantAccomp xor swapped) accompIdx else origIdx
         selectVideoAudioTrack(desiredIndex)
     }
 
-    private fun countAudioTracks(tracks: Tracks): Int {
-        return tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
-    }
+    private fun playableAudio(tracks: Tracks) = tracks.groups
+        .filter { it.type == C.TRACK_TYPE_AUDIO }
+        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
 
     private fun selectVideoAudioTrack(trackIndex: Int) {
-        val groups = primaryPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val tracks = groups.flatMap { group -> (0 until group.length).map { group to it } }
+        val tracks = playableAudio(primaryPlayer.currentTracks)
         if (tracks.size <= 1) return
         val (target, index) = tracks.getOrNull(trackIndex) ?: return
         if (target.isTrackSelected(index)) return

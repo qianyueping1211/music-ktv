@@ -27,7 +27,9 @@
 2. 推送后 Actions 会自动触发：
    - **Docker 镜像**：自动构建并推送 `ghcr.io/<你的用户名>/music-ktv-server:latest` 和 `music-ktv-worker:latest`。
    - **创维 TV APK**：直接进入 GitHub 仓库的 **Actions → Build & Release Android TV APK → Artifacts** 下载 `music-ktv-tv.apk`（若打 `git tag v1.0.0 && git push origin v1.0.0`，会自动发到 GitHub Releases）。
-   - *可选*：如需 Release 正式签名，可在仓库 Secrets 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；未配置时自动输出可直接安装的签名版 APK。
+   - 自 v1.5.7 起，正式版使用固定签名。仓库的 Actions Secrets 需要配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。请离线备份原始签名密钥。缺少密钥或签名指纹不匹配时，工作流会停止发布。
+   - 从旧调试版迁移时，若签名不同，请先记下 NAS 地址，再卸载旧版并安装正式版。卸载会清除电视端本地设置，NAS 曲库不受影响。
+   - 在电视首页选择「检查更新」。电视通过当前 NAS 主机的 Clash HTTP/Mixed 端口 `7890` 访问 GitHub Releases。请确保电视可以访问该端口。下载后会核对 SHA-256、包名、签名和版本，再由系统提示确认安装。后续同签名新版可直接覆盖。
 
 ---
 

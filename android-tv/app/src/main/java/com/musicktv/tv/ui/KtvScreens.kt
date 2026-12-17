@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.animation.fadeIn
@@ -232,7 +234,7 @@ fun KtvPlayerScreen(
 
         // Top KTV Room Marquee Bar (Now Singing -> Up Next)
         val nextSong = roomState.queue.firstOrNull()?.song
-        val modeLabel = when (roomState.audioMode) {
+        val modeLabel = engine.localModeLabel ?: when (roomState.audioMode) {
             "accompaniment" -> "纯伴奏"
             "guide" -> if (engine.hasMultipleAudioTracks) "原唱" else "导唱"
             else -> "原唱"
@@ -296,7 +298,7 @@ fun KtvPlayerScreen(
             val total = 1 + roomState.queue.size + pendingCount
             AppleGlassCard(Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
                 cornerRadius = 30.dp, fillColor = Color(0xE6111119)) {
-                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val pad = PaddingValues(14.dp, 10.dp)
                     AppleTvFocusButton("已点 $total", onQueue, padding = pad)
@@ -305,6 +307,13 @@ fun KtvPlayerScreen(
                     AppleTvFocusButton("重唱", onReplay, padding = pad)
                     AppleTvFocusButton("切歌", onNext, padding = pad)
                     AppleTvFocusButton(modeLabel, onCycleAudioMode, padding = pad)
+                    if (engine.canMarkOriginal && modeLabel != "原唱") {
+                        AppleTvFocusButton("设为原唱", {
+                            engine.markCurrentOriginal()
+                            if (roomState.audioMode == "accompaniment") onCycleAudioMode()
+                            playFocus.requestFocus()
+                        }, padding = pad)
+                    }
                     AppleTvFocusButton("音调 · $tone", {
                         onStepPitch(if (pitch >= 4) -8 else 1)
                     }, padding = pad)

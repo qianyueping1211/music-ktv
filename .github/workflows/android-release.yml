@@ -27,13 +27,19 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Decode signing keystore (if configured)
+      - name: Prepare stable TV signing key
         id: sign
+        env:
+          SIGNING_STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          if [ -n "$SIGNING_STORE" ]; then
+            umask 077
+            printf '%s' "$SIGNING_STORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "keystore_path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::Tagged releases require the original Music KTV signing key"
+            exit 1
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
@@ -42,6 +48,7 @@ jobs:
         id: ver
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
             VER="${GITHUB_REF_NAME#v}"
             TAG="${GITHUB_REF_NAME}"
           else
@@ -66,6 +73,9 @@ jobs:
         run: |
           gradle assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/music-ktv-tv-${{ steps.ver.outputs.tag }}.apk"
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$tools" verify --print-certs app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/certs.txt"
+          grep -ix 'Signer #1 certificate SHA-256 digest: e803e5cee0fada3411c34ac581de60ef66ff0f9676480b49b694fb737de8c822' "$RUNNER_TEMP/certs.txt"
 
       - name: Build Installable Debug APK (no keystore secret needed)
         if: steps.sign.outputs.signed != 'true'
