@@ -197,8 +197,16 @@ func (s *Server) executeVoiceIntent(p asrKtvResponse) VoiceResult {
 		}
 		if p.Action == "play" {
 			chosen := songs[0]
-			s.room.AddSong(chosen, "语音点歌", false)
+			_, status := s.room.TryAddSong(chosen, "语音点歌", false)
 			res.Executed = true
+			if status == "current" {
+				res.Message = "这首歌正在播放"
+				return res
+			}
+			if status == "queued" {
+				res.Message = "这首歌已点"
+				return res
+			}
 			if chosen.Artist != "" {
 				res.Message = fmt.Sprintf("已点播：%s - %s", chosen.Title, chosen.Artist)
 			} else {

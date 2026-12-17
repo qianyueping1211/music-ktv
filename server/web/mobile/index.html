@@ -238,6 +238,7 @@
   .local-hits {margin-bottom:14px}
   .local-hits h3 {font-size:14px;color:#93eac4;margin:8px 0}
   @media(max-width:380px){.actions {flex-direction:column}.categories button {font-size:14px;padding:11px 8px}}
+  .btn-sm[data-song]:disabled {background:#404048;color:#c1c1cb;cursor:default;opacity:1}
 </style>
 </head>
 <body>
@@ -306,9 +307,13 @@
 
   <!-- Tab 3: Queue -->
   <section id="view-queue" class="view">
+    <div class="segmented">
+      <button class="active" id="waitingTab" onclick="showHistory(false)">未唱</button>
+      <button id="historyTab" onclick="showHistory(true)">已唱</button>
+    </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
       <span style="color:var(--muted);font-size:13px;" id="queueCount">已点 0 首</span>
-      <button class="btn-ghost" onclick="clearQueue()">清空队列</button>
+      <button class="btn-ghost" id="clearWaiting" onclick="clearQueue()">清空未唱</button>
     </div>
     <div id="queueList" class="song-list"></div>
   </section>
@@ -445,7 +450,7 @@ async function loadLocalSongs(q = '', offset = 0) {
         </div>
         <div class="actions">
           ${(!s.has_stems && !s.dual_track_mv) ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
-          <button class="btn-sm" onclick="addSong('${s.id}')">点歌</button>
+          ${orderButton(s.id)}
         </div>
       </div>
     `).join(''));
@@ -564,7 +569,7 @@ async function openChart(num, pkgType, name) {
         </div>
         <div class="actions">
           ${s.local_song_id
-            ? `<button class="btn-sm" onclick="addSong('${s.local_song_id}')">点歌</button>`
+            ? `${orderButton(s.local_song_id)}`
             : `<button class="btn-sm" onclick="orderIgeba('${/^[0-9]{1,16}$/.test(s.number) ? s.number : ''}')">i歌霸点唱</button><button class="btn-ghost" data-query="${esc((s.artist ? s.artist + ' ' : '') + s.title)}" onclick="jumpOnlineSearch(this.dataset.query)">在线找</button>`}
         </div>
       </div>
@@ -587,11 +592,40 @@ function jumpOnlineSearch(q) {
   doOnlineSearch();
 }
 
+const submitting = new Set();
+function orderState(id) {
+  if (roomState.current?.song.id === id) return '演唱中';
+  if ((roomState.queue || []).some(item => item.song.id === id)) return '已点';
+  return submitting.has(id) ? '提交中' : '';
+}
+
+function orderButton(id) {
+  const label = orderState(id);
+  return `<button class="btn-sm" data-song="${esc(id)}" onclick="addSong(this.dataset.song)" ${label ? 'disabled' : ''}>${label || '点歌'}</button>`;
+}
+
+function syncOrderButtons() {
+  document.querySelectorAll('button[data-song]').forEach(button => {
+    const label = orderState(button.dataset.song);
+    button.disabled = !!label;
+    if (button.textContent !== (label || '点歌')) button.textContent = label || '点歌';
+  });
+}
+
 async function addSong(id) {
+  if (orderState(id)) return;
+  submitting.add(id);
+  syncOrderButtons();
+  const before = roomState;
   try {
-    await api('/api/room/queue', { method: 'POST', body: JSON.stringify({ song_id: id }) });
-    toast('已加入点歌单');
+    const result = await api('/api/room/queue', { method: 'POST', body: JSON.stringify({ song_id: id }) });
+    if (roomState === before && 'current' in result) {
+      roomState = result;
+      renderRoom();
+    }
+    toast(result.order_status === 'current' ? '正在演唱' : result.order_status === 'queued' ? '这首歌已点' : '已加入点歌单');
   } catch (e) { toast(e.message); }
+  finally { submitting.delete(id); syncOrderButtons(); }
 }
 
 async function separateSong(id) {
@@ -630,7 +664,7 @@ async function showLocalHits(q, request) {
           <div class="title">${esc(s.title)}</div>
           <div class="sub">${esc(s.artist)} <span class="badge ai">${s.media_type === 'video' ? '本地 MV' : '本地音频'}</span></div>
         </div>
-        <button class="btn-sm" onclick="addSong('${s.id}')">点歌</button>
+        ${orderButton(s.id)}
       </div>`).join('');
   } catch (e) { if (request === onlineRequest) toast('本地曲库暂时不可用'); }
 }
@@ -661,7 +695,7 @@ async function doOnlineSearch() {
           </div>
         </div>
         <div class="actions">
-          <button class="btn-sm" onclick="downloadOnline(${idx})">${item.local_song_id ? '点本地' : item.source === 'igeba' ? '下载并点唱' : '下载入库'}</button>
+          ${item.local_song_id ? orderButton(item.local_song_id) : `<button class="btn-sm" onclick="downloadOnline(${idx})">${item.source === 'igeba' ? '下载并点唱' : '下载入库'}</button>`}
         </div>
       </div>
     `).join('');
@@ -738,7 +772,7 @@ function renderTasks() {
               </div>
               <div class="actions">
                 ${running ? `<button class="btn-ghost" style="color:#ff6b81;border-color:rgba(250,45,72,0.45);" onclick="cancelTask('${esc(t.id)}')">取消</button>` : ''}
-                ${(done && t.song_id) ? `<button class="btn-sm" onclick="addSong('${esc(t.song_id)}')">点歌</button>` : ''}
+                ${(done && t.song_id) ? `${orderButton(t.song_id)}` : ''}
               </div>
             </div>
             ${(running || done) ? `<div class="prog-track"><div class="prog-fill ${done ? 'done' : ''}" style="width:${pct}%"></div></div>` : ''}
@@ -797,7 +831,13 @@ async function findLyrics() {
   }
 }
 
+let viewingHistory = false;
+function showHistory(history) {
+  viewingHistory = history;
+  renderRoom();
+}
 function renderRoom() {
+  syncOrderButtons();
   const tvDot = document.getElementById('tvDot');
   const tvLabel = document.getElementById('tvLabel');
   tvDot.classList.toggle('on', !!roomState.tv_connected);
@@ -849,9 +889,24 @@ function renderRoom() {
   document.getElementById('chSwap')?.classList.toggle('selected', ch === 'swap_track');
 
   const q = roomState.queue || [];
-  document.getElementById('queueCount').textContent = `已点 ${q.length} 首`;
+  const history = roomState.history || [];
+  const waiting = document.getElementById('waitingTab'), sung = document.getElementById('historyTab');
+  waiting.textContent = '未唱 · ' + q.length;
+  sung.textContent = '已唱 · ' + history.length;
+  waiting.classList.toggle('active', !viewingHistory);
+  sung.classList.toggle('active', viewingHistory);
+  document.getElementById('clearWaiting').hidden = viewingHistory || !q.length;
+  document.getElementById('queueCount').textContent = viewingHistory ? '最近演唱 · 最多 30 首' : '待唱顺序';
   const qEl = document.getElementById('queueList');
-  if (!q.length) {
+  if (viewingHistory) {
+    qEl.innerHTML = history.map(({song}, i) => `
+      <div class="song-card">
+        <div class="cover">${i+1}</div>
+        <div class="meta"><div class="title">${esc(song.title)}</div>
+          <div class="sub">${esc(song.artist || '未知歌手')}</div></div>
+        ${orderButton(song.id)}
+      </div>`).join('') || '<div class="empty">还没有已唱歌曲</div>';
+  } else if (!q.length) {
     qEl.innerHTML = '<div class="empty">队列为空，去曲库点歌吧</div>';
   } else {
     qEl.innerHTML = q.map((item, i) => `

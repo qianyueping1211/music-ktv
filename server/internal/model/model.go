@@ -30,6 +30,7 @@ type QueueItem struct {
 }
 
 type RoomState struct {
+	History        []QueueItem `json:"history"`
 	Current        *QueueItem  `json:"current"`
 	Queue          []QueueItem `json:"queue"`
 	IsPlaying      bool        `json:"is_playing"`

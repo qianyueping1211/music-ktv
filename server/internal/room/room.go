@@ -122,6 +122,10 @@ func (m *Manager) State() model.RoomState {
 
 func (m *Manager) snapshotLocked() model.RoomState {
 	cp := m.state
+	cp.History = make([]model.QueueItem, 0, len(m.history))
+	for i := len(m.history) - 1; i >= 0; i-- {
+		cp.History = append(cp.History, m.history[i])
+	}
 	cp.Queue = append([]model.QueueItem(nil), m.state.Queue...)
 	if m.state.Current != nil {
 		cur := *m.state.Current
@@ -150,15 +154,39 @@ func (m *Manager) BroadcastEvent(eventType string, data any) {
 }
 
 func (m *Manager) AddSong(song model.Song, addedBy string, playNow bool) model.RoomState {
+	state, _ := m.TryAddSong(song, addedBy, playNow)
+	return state
+}
+
+func (m *Manager) TryAddSong(song model.Song, addedBy string, playNow bool) (model.RoomState, string) {
 	return m.addSong(song, addedBy, playNow, false)
 }
 
 func (m *Manager) AddPreparedSong(song model.Song, addedBy string, priority bool) model.RoomState {
-	return m.addSong(song, addedBy, false, priority)
+	state, _ := m.addSong(song, addedBy, false, priority)
+	return state
 }
 
-func (m *Manager) addSong(song model.Song, addedBy string, playNow, priority bool) model.RoomState {
+func (m *Manager) addSong(song model.Song, addedBy string, playNow, priority bool) (model.RoomState, string) {
 	m.mu.Lock()
+	// Check while holding the same lock as insertion, including download callbacks.
+	if cur := m.state.Current; cur != nil && cur.Song.ID == song.ID {
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, "current"
+	}
+	for i, q := range m.state.Queue {
+		if q.Song.ID != song.ID {
+			continue
+		}
+		if playNow {
+			m.state.Queue = append(m.state.Queue[:i], m.state.Queue[i+1:]...)
+			break
+		}
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, "queued"
+	}
 	item := model.QueueItem{
 		QueueID: newID(),
 		Song:    song,
@@ -180,7 +208,7 @@ func (m *Manager) addSong(song model.Song, addedBy string, playNow, priority boo
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	m.BroadcastEvent("room_state", snap)
-	return snap
+	return snap, "added"
 }
 
 func (m *Manager) TopQueueItem(queueID string) model.RoomState {
@@ -261,7 +289,13 @@ func (m *Manager) Prev() (model.RoomState, bool) {
 	}
 	prev := m.history[len(m.history)-1]
 	m.history = m.history[:len(m.history)-1]
-	if m.state.Current != nil {
+	for i, q := range m.state.Queue {
+		if q.Song.ID == prev.Song.ID {
+			m.state.Queue = append(m.state.Queue[:i], m.state.Queue[i+1:]...)
+			break
+		}
+	}
+	if m.state.Current != nil && m.state.Current.Song.ID != prev.Song.ID {
 		m.state.Queue = append([]model.QueueItem{*m.state.Current}, m.state.Queue...)
 	}
 	m.state.Current = &prev

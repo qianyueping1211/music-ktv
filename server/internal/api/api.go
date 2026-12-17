@@ -243,8 +243,11 @@ func (s *Server) handleQueueAdd(w http.ResponseWriter, r *http.Request) {
 	if body.AddedBy == "" {
 		body.AddedBy = "手机点歌"
 	}
-	state := s.room.AddSong(*song, body.AddedBy, body.PlayNow)
-	writeJSON(w, http.StatusOK, state)
+	state, status := s.room.TryAddSong(*song, body.AddedBy, body.PlayNow)
+	writeJSON(w, http.StatusOK, struct {
+		model.RoomState
+		Status string `json:"order_status"`
+	}{state, status})
 }
 
 func (s *Server) handleQueueTop(w http.ResponseWriter, r *http.Request) {

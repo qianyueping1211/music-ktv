@@ -51,6 +51,7 @@ private fun Choice(modifier: Modifier, selected: Boolean = false, onClick: () ->
 
 @Composable
 internal fun CloudStage(
+    orderLabel: (String) -> String?,
     global: Boolean, source: String, query: String, results: List<OnlineResult>, searching: Boolean, searched: Boolean,
     charts: List<CatalogPlaylist>, index: Int, songs: List<CatalogPlaylistSong>, loading: Boolean,
     singers: List<SingerItem>, tasks: List<TaskItem>, playing: Boolean,
@@ -131,14 +132,14 @@ internal fun CloudStage(
             when {
                 searching -> Unit
                 searched -> itemsIndexed(results) { i, item ->
-                    CloudSong(i, item.title, item.uploader, item.thumbnail, item.title in pending, false) { onDownload(item) }
+                    CloudSong(i, item.title, item.uploader, item.thumbnail, item.title in pending, item.localSongId.isNotBlank(), orderLabel(item.localSongId)) { onDownload(item) }
                 }
                 loading -> Unit
                 songs.isNotEmpty() -> itemsIndexed(songs) { i, song ->
-                    CloudSong(i, song.title, song.artist, null, song.title in pending, song.localSongId.isNotBlank()) { onSong(song) }
+                    CloudSong(i, song.title, song.artist, null, song.title in pending, song.localSongId.isNotBlank(), orderLabel(song.localSongId)) { onSong(song) }
                 }
                 else -> itemsIndexed(singers.take(12)) { i, singer ->
-                    CloudSong(i, singer.name, "搜索歌曲", singer.avatarUrl, false, false) { onSearch(singer.name) }
+                    CloudSong(i, singer.name, "搜索歌曲", singer.avatarUrl, false, false, null) { onSearch(singer.name) }
                 }
             }
         }
@@ -146,8 +147,8 @@ internal fun CloudStage(
 }
 
 @Composable
-private fun CloudSong(i: Int, title: String, artist: String, image: String?, pending: Boolean, local: Boolean, choose: () -> Unit) {
-    Choice(Modifier.fillMaxWidth().height(73.dp), onClick = { if (!pending) choose() }) { focused ->
+private fun CloudSong(i: Int, title: String, artist: String, image: String?, pending: Boolean, local: Boolean, status: String?, choose: () -> Unit) {
+    Choice(Modifier.fillMaxWidth().height(73.dp), onClick = { if (!pending && status == null) choose() }) { focused ->
         val ink = if (focused) Color(0xFF101018) else Color.White
         Row(Modifier.fillMaxSize().padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,7 +162,8 @@ private fun CloudSong(i: Int, title: String, artist: String, image: String?, pen
                 Text(if (local) "$artist  ·  本地" else artist, color = ink.copy(.71f), fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (pending) Text("准备中", color = ink, fontSize = 13.sp)
+            if (status != null) Text(status, color = Color.White, fontSize = 14.sp, modifier = Modifier.background(Color(0xFF555560), RoundedCornerShape(12.dp)).padding(9.dp))
+            else if (pending) Text("准备中", color = ink, fontSize = 13.sp)
             else Icon(Icons.Default.Add, "点歌", tint = if (focused) AppleTvColors.AppleRed else Color.White)
         }
     }

@@ -55,7 +55,8 @@ data class OnlineResult(
     val duration: Long,
     val thumbnail: String,
     val url: String,
-    val source: String
+    val source: String,
+    val localSongId: String = ""
 )
 
 data class TaskItem(
@@ -80,6 +81,7 @@ data class QueueItem(
 data class RoomState(
     val current: QueueItem? = null,
     val queue: List<QueueItem> = emptyList(),
+    val history: List<QueueItem> = emptyList(),
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -159,6 +161,7 @@ object JsonParsers {
         duration = obj.optLong("duration", 0L),
         thumbnail = obj.optString("thumbnail", ""),
         url = obj.optString("url", ""),
+        localSongId = obj.optString("local_song_id", ""),
         source = obj.optString("source", "bilibili")
     )
 
@@ -191,6 +194,9 @@ object JsonParsers {
         return RoomState(
             current = currentObj?.let { parseQueueItem(it) },
             queue = list,
+            history = obj.optJSONArray("history")?.let { array ->
+                (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { parseQueueItem(it) } }
+            }.orEmpty(),
             isPlaying = obj.optBoolean("is_playing", false),
             positionMs = obj.optLong("position_ms", 0L),
             durationMs = obj.optLong("duration_ms", 0L),

@@ -178,6 +178,12 @@ fun TvBrowseScreen(
         mutableStateOf<Pair<String, String>?>(if (global) onlineSource to initialQuery else null)
     }
 
+    val orderLabels = remember(roomState.current, roomState.queue) {
+        buildMap<String, String> {
+            roomState.queue.forEach { put(it.song.id, "已点") }
+            roomState.current?.let { put(it.song.id, "演唱中") }
+        }
+    }
     val total = activeTaskCount + roomState.queue.size + (if (roomState.current != null) 1 else 0)
     val tabFocus = remember {
         listOf("home", "library", "charts", "audio", "queue").associateWith { FocusRequester() }
@@ -558,11 +564,12 @@ fun TvBrowseScreen(
                             ) {
                                 gridItemsIndexed(filteredSongs, key = { _, song -> song.id }) { index, song ->
                                     AppleKtvSongRowCard(
+                                        status = orderLabels[song.id],
                                         song = song,
                                         modifier = (if (index == 0 && activeTab == "singers") target("artistSong") else Modifier)
                                             .focusProperties { if (index % 2 == 0) left = tabFocus.getValue(if (activeTab == "singers") "home" else activeTab) },
                                         coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null,
-                                        onClick = { onPickSong(song) }
+                                        onClick = { if (song.id !in orderLabels) onPickSong(song) }
                                     )
                                 }
                             }
@@ -756,19 +763,21 @@ fun TvBrowseScreen(
                                                     }
                                                 }
                                                 val local = cs.localSongId.isNotBlank()
+                                                val status = orderLabels[cs.localSongId]
                                                 // Keep the primary action in one column, even when a row has no alternate.
                                                 AppleTvFocusButton(
                                                     modifier = primary.width(124.dp),
                                                     text = when {
+                                                        status != null -> status
                                                         !local -> "下载并点唱"
                                                         cs.localMediaType == "video" -> "本地 MV"
                                                         cs.localMediaType == "audio" -> "本地音频"
                                                         else -> "本地点唱"
                                                     },
-                                                    accent = true, fontSize = 15.sp,
+                                                    accent = status == null, fontSize = 15.sp,
                                                     padding = PaddingValues(10.dp, 9.dp),
                                                     onClick = {
-                                                        if (local) onPickSongId(cs.localSongId, cs.title)
+                                                        if (status != null) Unit else if (local) onPickSongId(cs.localSongId, cs.title)
                                                         else onDownloadChartSong(cs, true)
                                                     }
                                                 )
@@ -804,6 +813,7 @@ fun TvBrowseScreen(
                             searchRequest = onlineSource to term
                         }
                         CloudStage(
+                            orderLabel = { orderLabels[it] },
                             global = global, source = onlineSource, query = onlineQuery, results = onlineResults,
                             searching = searchingOnline, searched = searched, charts = featured,
                             index = pick, songs = suggestions, loading = loadingSuggestions,
@@ -822,19 +832,33 @@ fun TvBrowseScreen(
                                     else -> submit("${song.artist} ${song.title}".trim())
                                 }
                             },
-                            onDownload = onDownloadOnline
+                            onDownload = { if (it.localSongId.isNotBlank()) onPickSongId(it.localSongId, it.title) else onDownloadOnline(it) }
                         )
                     }
 
                     "queue" -> {
-                        Text(
-                            text = "已点歌单   $total 首   ·   ${roomState.queue.size} 首待唱   ·   ${activeTaskCount} 首处理中",
-                            color = Color.White,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        var history by remember { mutableStateOf(false) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppleTvFocusButton("未唱 · ${roomState.queue.size}", { history = false }, accent = !history)
+                            AppleTvFocusButton("已唱 · ${roomState.history.size}", { history = true }, accent = history)
+                            Text(if (history) "最近演唱 · 最多 30 首" else "准备中 · $activeTaskCount 首",
+                                color = AppleTvColors.TextSecondary, fontSize = 16.sp)
+                        }
                         Spacer(modifier = Modifier.height(16.dp))
-                        TvQueueList(
+                        if (history) {
+                            if (roomState.history.isEmpty()) {
+                                Text("还没有已唱歌曲", color = AppleTvColors.TextSecondary, fontSize = 20.sp)
+                            } else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+                                items(roomState.history, key = { it.queueId }) { entry ->
+                                    val song = entry.song
+                                    AppleKtvSongRowCard(
+                                        status = orderLabels[song.id], song = song,
+                                        coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null,
+                                        onClick = { if (song.id !in orderLabels) onPickSong(song) }
+                                    )
+                                }
+                            }
+                        } else TvQueueList(
                             serverUrl = serverUrl,
                             current = roomState.current,
                             tasks = tasks,
@@ -857,6 +881,7 @@ fun TvBrowseScreen(
  */
 @Composable
 private fun AppleKtvSongRowCard(
+    status: String?,
     song: Song,
     coverUrl: String?,
     modifier: Modifier = Modifier,
@@ -969,14 +994,14 @@ private fun AppleKtvSongRowCard(
                 }
             }
 
-            if (focused) {
+            if (focused || status != null) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(AppleTvColors.AppleRed)
+                        .background(if (status == null) AppleTvColors.AppleRed else Color(0xFF51515D))
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
-                    Text("点歌", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(status ?: "点歌", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1118,7 +1143,7 @@ private fun TvQueueList(
 ) {
     val active = tasks.filter { it.status == "running" || it.status == "queued" }
     val failed = tasks.distinctBy { it.title }.filter { it.status == "failed" && it.updatedAt > System.currentTimeMillis() - 30 * 60_000L }.take(3)
-    if (current == null && queue.isEmpty() && active.isEmpty() && failed.isEmpty()) {
+    if (queue.isEmpty() && active.isEmpty() && failed.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("当前队列为空，去「点歌台」选几首歌吧", color = AppleTvColors.TextSecondary, fontSize = 22.sp)
         }
