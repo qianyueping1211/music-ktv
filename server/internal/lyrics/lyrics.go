@@ -3,6 +3,7 @@ package lyrics
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/musicktv/music-ktv/server/internal/model"
@@ -23,7 +25,7 @@ type Service struct {
 func New(cacheDir string) *Service {
 	return &Service{
 		cacheDir: cacheDir,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   &http.Client{Timeout: 8 * time.Second},
 	}
 }
 
@@ -46,6 +48,7 @@ type Candidate struct {
 	Synced     bool    `json:"synced"`
 	Lrc        string  `json:"lrc"`
 	Preview    string  `json:"preview"`
+	Source     string  `json:"source,omitempty"`
 }
 
 var timestamp = regexp.MustCompile(`\[[0-9]{1,2}:[0-5][0-9](?:\.[0-9]{1,3})?\]\s*[^\s\[]`)
@@ -103,6 +106,24 @@ func (s *Service) GetOrFetch(song *model.Song) (string, string, error) {
 	if song.MediaType != "audio" || key(song.Title) == "" {
 		return plain, "", nil
 	}
+
+	// 1. Try Netease first (fast & comprehensive for Chinese songs)
+	q := strings.TrimSpace(song.Title + " " + song.Artist)
+	if items, err := s.searchNetease(q, 5); err == nil {
+		for _, c := range items {
+			if c.Synced && c.Lrc != "" {
+				if song.FilePath != "" && save(sidecar, c.Lrc, false) == nil {
+					return c.Lrc, "sidecar", nil
+				}
+				if err := save(cached, c.Lrc, true); err == nil {
+					return c.Lrc, "cache", nil
+				}
+				return c.Lrc, "", nil
+			}
+		}
+	}
+
+	// 2. Fallback to LRCLIB
 	lrc, err := s.fetchLRCLIB(song)
 	if err != nil || lrc == "" {
 		return plain, "", err
@@ -121,6 +142,166 @@ func (s *Service) Search(query string) ([]Candidate, error) {
 	if q == "" {
 		return []Candidate{}, nil
 	}
+
+	var (
+		wg          sync.WaitGroup
+		neItems     []Candidate
+		lrclibItems []Candidate
+		neErr       error
+		lrcErr      error
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		neItems, neErr = s.searchNetease(q, 8)
+	}()
+	go func() {
+		defer wg.Done()
+		lrclibItems, lrcErr = s.searchLRCLIB(q)
+	}()
+	wg.Wait()
+
+	out := make([]Candidate, 0, len(neItems)+len(lrclibItems))
+	out = append(out, neItems...)
+	out = append(out, lrclibItems...)
+	if len(out) == 0 && neErr != nil && lrcErr != nil {
+		return []Candidate{}, neErr
+	}
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	return out, nil
+}
+
+func (s *Service) searchNetease(query string, limit int) ([]Candidate, error) {
+	params := url.Values{}
+	params.Set("s", query)
+	params.Set("type", "1")
+	params.Set("limit", fmt.Sprintf("%d", limit))
+	params.Set("offset", "0")
+
+	reqURL := "https://music.163.com/api/search/get/web?" + params.Encode()
+	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", "https://music.163.com/")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(resp.Status)
+	}
+
+	var parsed struct {
+		Result struct {
+			Songs []struct {
+				ID       int    `json:"id"`
+				Name     string `json:"name"`
+				Duration int64  `json:"duration"`
+				Artists  []struct {
+					Name string `json:"name"`
+				} `json:"artists"`
+				Album struct {
+					Name string `json:"name"`
+				} `json:"album"`
+			} `json:"songs"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
+		return nil, err
+	}
+
+	songs := parsed.Result.Songs
+	if len(songs) == 0 {
+		return []Candidate{}, nil
+	}
+	if len(songs) > limit {
+		songs = songs[:limit]
+	}
+
+	results := make([]*Candidate, len(songs))
+	var wg sync.WaitGroup
+	for i, sg := range songs {
+		wg.Add(1)
+		go func(idx int, id int, name string, durMs int64, artist string, album string) {
+			defer wg.Done()
+			lrcText := s.fetchNeteaseLyric(id)
+			if strings.TrimSpace(lrcText) == "" {
+				return
+			}
+			synced := timestamp.MatchString(lrcText)
+			results[idx] = &Candidate{
+				ID:         id,
+				TrackName:  name,
+				ArtistName: artist,
+				AlbumName:  album,
+				Duration:   float64(durMs) / 1000.0,
+				Synced:     synced,
+				Lrc:        lrcText,
+				Preview:    buildPreview(lrcText),
+				Source:     "netease",
+			}
+		}(i, sg.ID, sg.Name, sg.Duration, joinArtists(sg.Artists), sg.Album.Name)
+	}
+	wg.Wait()
+
+	out := make([]Candidate, 0, len(songs))
+	for _, r := range results {
+		if r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+func joinArtists(list []struct {
+	Name string `json:"name"`
+}) string {
+	names := make([]string, 0, len(list))
+	for _, a := range list {
+		if n := strings.TrimSpace(a.Name); n != "" {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, " / ")
+}
+
+func (s *Service) fetchNeteaseLyric(songID int) string {
+	reqURL := fmt.Sprintf("https://music.163.com/api/song/lyric?id=%d&lv=1&tv=-1", songID)
+	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", "https://music.163.com/")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+
+	var parsed struct {
+		Lrc struct {
+			Lyric string `json:"lyric"`
+		} `json:"lrc"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&parsed); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Lrc.Lyric)
+}
+
+func (s *Service) searchLRCLIB(q string) ([]Candidate, error) {
 	params := url.Values{}
 	params.Set("q", q)
 	reqURL := "https://lrclib.net/api/search?" + params.Encode()
@@ -166,8 +347,9 @@ func (s *Service) Search(query string) ([]Candidate, error) {
 			Synced:     isSynced,
 			Lrc:        lrc,
 			Preview:    buildPreview(lrc),
+			Source:     "lrclib",
 		})
-		if len(out) >= 15 {
+		if len(out) >= 10 {
 			break
 		}
 	}
