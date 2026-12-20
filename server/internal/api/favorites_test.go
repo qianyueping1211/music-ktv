@@ -68,4 +68,28 @@ func TestFavoritePlaylistLifecycle(t *testing.T) {
 	if items := list(); len(items[0].Songs) != 0 {
 		t.Fatalf("song still in playlist: %+v", items)
 	}
+
+	// A KTV MV saved to a playlist keeps its real path, then gets moved into an artist folder.
+	oldPath := "/data/ktv/华语/王菲 - 红豆 [igeba].mkv"
+	newPath := "/data/ktv/王菲/王菲 - 红豆 [igeba].mkv"
+	if err := store.UpsertSong(model.Song{ID: "old", Title: "红豆", Artist: "王菲", MediaType: "video",
+		FilePath: oldPath, FileExt: ".mkv", Source: "local_ktv"}); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPut, "/api/favorites/1/songs/old", "", 200)
+	if items := list(); items[0].Songs[0].FilePath != oldPath {
+		t.Fatalf("real path not stored: %+v", items)
+	}
+	if err := store.DeleteMissingSongs(map[string]bool{"s1": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSong(model.Song{ID: "new", Title: "红豆", Artist: "王菲", MediaType: "video",
+		FilePath: newPath, FileExt: ".mkv", Source: "local_ktv"}); err != nil {
+		t.Fatal(err)
+	}
+	items = list()
+	if len(items[0].Songs) != 1 || items[0].Songs[0].ID != "new" ||
+		items[0].Songs[0].FilePath != newPath || !items[0].Songs[0].Available {
+		t.Fatalf("playlist did not follow moved file: %+v", items)
+	}
 }

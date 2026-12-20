@@ -631,6 +631,7 @@ type workerEvent struct {
 	Progress    int    `json:"progress"`
 	Message     string `json:"message"`
 	SongID      string `json:"song_id"`
+	FilePath    string `json:"file_path,omitempty"`
 	Title       string `json:"title"`
 	Source      string `json:"source"`
 	HasStems    bool   `json:"has_stems"`
@@ -680,8 +681,18 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 		}
 		if body.Type == "download" {
 			go func() {
-				_, scanErr := s.scanner.ScanAfterDownload()
-				song, lookupErr := s.store.GetSong(task.SongID)
+				var song *model.Song
+				var scanErr, lookupErr error
+				if body.FilePath != "" {
+					song, scanErr = s.scanner.IndexFile(body.FilePath)
+					if song != nil {
+						task.SongID = song.ID
+					}
+				}
+				if song == nil {
+					_, scanErr = s.scanner.ScanAfterDownload()
+					song, lookupErr = s.store.GetSong(task.SongID)
+				}
 				if (lookupErr != nil || song == nil) && task.Title != "" {
 					// Fallback: match by title in case worker/server path normalization differed
 					if matches, _, err := s.store.ListSongs(task.Title, "", 10, 0); err == nil && len(matches) > 0 {

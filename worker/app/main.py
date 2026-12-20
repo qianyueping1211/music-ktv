@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 SERVER_URL = os.getenv("SERVER_URL", "http://music-ktv-server:8080").rstrip("/")
 DOWNLOADS_DIR = Path(os.getenv("DOWNLOADS_DIR", "/data/downloads"))
+KTV_DIR = Path(os.getenv("KTV_DIR", "/data/ktv"))
 CACHE_DIR = Path(os.getenv("CACHE_DIR", "/data/cache"))
 DEMUCS_MODEL = os.getenv("DEMUCS_MODEL", "htdemucs")
 OMP_THREADS = os.getenv("OMP_NUM_THREADS", "4")
@@ -338,6 +339,25 @@ def mux_dual_track_video(video_path: Path, instrumental_path: Path) -> Path:
     return dual_path
 
 
+def _igeba_target_dir(artist: str, number: str) -> Path:
+    artist_name = sanitize_filename(artist.strip(), 40) if artist and artist.strip() else "未知歌手"
+    if not artist_name:
+        artist_name = "未知歌手"
+    if KTV_DIR and KTV_DIR.is_dir():
+        try:
+            folder = KTV_DIR / artist_name
+            folder.mkdir(parents=True, exist_ok=True)
+            probe_file = folder / f".music_ktv_write_test_{os.getpid()}"
+            probe_file.write_bytes(b"")
+            probe_file.unlink(missing_ok=True)
+            return folder
+        except OSError as exc:
+            print(f"[igeba] KTV_DIR ({KTV_DIR}) not writable ({exc}), falling back to DOWNLOADS_DIR")
+    folder = DOWNLOADS_DIR / "igeba" / number
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def process_igeba(req: DownloadJobRequest) -> None:
     previous = -1
 
@@ -353,8 +373,7 @@ def process_igeba(req: DownloadJobRequest) -> None:
         if not re.fullmatch(r"igeba:[0-9]{1,16}", req.url):
             raise igeba.IgebaError("无效的 i歌霸编号")
         number = req.url.split(":")[1]
-        folder = DOWNLOADS_DIR / "igeba" / number
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = _igeba_target_dir(req.artist, number)
         base = sanitize_filename(f"{req.artist} - {req.title}" if req.artist else req.title, 54)
         single = folder / f"{base} [igeba].mkv"
         dual = folder / f"{base} [igeba] [dual].mkv"
@@ -379,7 +398,7 @@ def process_igeba(req: DownloadJobRequest) -> None:
         if is_cancelled(req.job_id):
             raise igeba.IgebaError("已取消")
         report(100, "i歌霸 MV 已入库", "completed", song_id=song_id_from_path(str(target)),
-               dual_track_mv=target == dual, has_stems=False)
+               file_path=str(target), dual_track_mv=target == dual, has_stems=False)
     except Exception as exc:
         # Transport exceptions may contain temporary signed URLs.
         if is_cancelled(req.job_id):
@@ -546,6 +565,7 @@ def process_download_job(req: DownloadJobRequest) -> None:
                 "progress": 100,
                 "message": "已入库" + ("（含 AI 双音轨伴奏）" if (has_stems or dual_mv) else ""),
                 "song_id": song_id_from_path(str(downloaded)),
+                "file_path": str(downloaded),
                 "title": req.title,
                 "source": req.source,
                 "has_stems": has_stems,

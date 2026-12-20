@@ -485,6 +485,7 @@ async function loadFavorites() {
           <div class="meta">
             <div class="title">${esc(song.title || '歌曲已不在本地曲库')}</div>
             <div class="sub">${esc(song.artist || '')}</div>
+            ${song.file_path ? `<div class="sub" style="font-size:11px;opacity:.6;word-break:break-all;">${esc(song.file_path.replace(/^\/data\/ktv\//, 'KTV/').replace(/^\/data\/music\//, '音乐/').replace(/^\/data\/downloads\//, '下载/'))}</div>` : ''}
           </div>
           <div class="actions">
             ${song.available ? orderButton(song.id) : ''}

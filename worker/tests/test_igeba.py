@@ -60,8 +60,11 @@ class IgebaTest(unittest.TestCase):
                 self.transfer(folder, truncated=True)
 
     def test_job_and_cache(self):
-        req = main.DownloadJobRequest(job_id="test", url="igeba:001", source="igeba", title="晴天")
-        with tempfile.TemporaryDirectory() as folder, patch.object(main, "DOWNLOADS_DIR", Path(folder)), \
+        req = main.DownloadJobRequest(job_id="test", url="igeba:001", source="igeba", title="晴天", artist="周杰伦")
+        with tempfile.TemporaryDirectory() as folder, \
+                tempfile.TemporaryDirectory() as ktv_dir, \
+                patch.object(main, "DOWNLOADS_DIR", Path(folder)), \
+                patch.object(main, "KTV_DIR", Path(ktv_dir)), \
                 patch.object(main, "post_callback") as callback, \
                 patch.object(igeba, "download", side_effect=lambda n,p,c,r: p.write_bytes(b"test")) as download, \
                 patch.object(main, "run_cancellable") as probe:
@@ -72,5 +75,21 @@ class IgebaTest(unittest.TestCase):
                 result = callback.call_args.args[0]
                 self.assertEqual(result["status"], "completed")
                 self.assertTrue(result["dual_track_mv"])
+                self.assertTrue(Path(result["file_path"]).parent.name == "周杰伦")
             download.assert_called_once()
-            self.assertEqual(len(list(Path(folder).rglob("*.mkv"))), 1)
+            self.assertEqual(len(list((Path(ktv_dir) / "周杰伦").glob("*.mkv"))), 1)
+
+    def test_job_fallback_without_ktv_dir(self):
+        req = main.DownloadJobRequest(job_id="test2", url="igeba:002", source="igeba", title="稻香", artist="周杰伦")
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(main, "DOWNLOADS_DIR", Path(folder)), \
+                patch.object(main, "KTV_DIR", Path(folder) / "missing_ktv"), \
+                patch.object(main, "post_callback") as callback, \
+                patch.object(igeba, "download", side_effect=lambda n,p,c,r: p.write_bytes(b"test")), \
+                patch.object(main, "run_cancellable") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stdout = json.dumps({"streams": [{"codec_type": t} for t in ["video","audio"]]})
+            main.process_download_job(req)
+            result = callback.call_args.args[0]
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(len(list((Path(folder) / "igeba" / "002").glob("*.mkv"))), 1)

@@ -127,6 +127,7 @@ func (s *Store) migrate() error {
 	}
 	// Non-destructive column migration for existing DBs
 	_, _ = s.db.Exec(`ALTER TABLE songs ADD COLUMN language TEXT NOT NULL DEFAULT ''`)
+	s.migrateFavorites()
 	return nil
 }
 

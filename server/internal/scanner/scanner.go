@@ -76,6 +76,61 @@ func (s *Scanner) ScanAll() (int, error) {
 	return s.scanLocked()
 }
 
+// IndexFile indexes a single newly downloaded media file without walking the entire library.
+func (s *Scanner) IndexFile(filePath string) (*model.Song, error) {
+	if filePath == "" {
+		return nil, os.ErrNotExist
+	}
+	clean := filepath.Clean(filePath)
+	defaultSource := ""
+	switch {
+	case s.ktvDir != "" && isSubPath(s.ktvDir, clean):
+		defaultSource = "local_ktv"
+	case s.downloadsDir != "" && isSubPath(s.downloadsDir, clean):
+		defaultSource = "online"
+	case s.musicDir != "" && isSubPath(s.musicDir, clean):
+		defaultSource = "local"
+	default:
+		return nil, os.ErrPermission
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, os.ErrInvalid
+	}
+	ext := strings.ToLower(filepath.Ext(clean))
+	mediaType := ""
+	if audioExts[ext] {
+		mediaType = "audio"
+	} else if videoExts[ext] {
+		mediaType = "video"
+	} else {
+		return nil, os.ErrInvalid
+	}
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "covers"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
+
+	s.scanLock.Lock()
+	defer s.scanLock.Unlock()
+	song := s.buildSong(clean, ext, mediaType, defaultSource)
+	if err := s.store.UpsertSong(song); err != nil {
+		return nil, err
+	}
+	log.Printf("[scanner] indexed single file: %s (id=%s source=%s)", clean, song.ID, song.Source)
+	return &song, nil
+}
+
+func isSubPath(root, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
 // A scan already in progress may have passed the download directory.
 func (s *Scanner) ScanAfterDownload() (int, error) {
 	s.scanLock.Lock()
@@ -185,6 +240,10 @@ func (s *Scanner) scanLocked() (int, error) {
 
 	if err := s.store.DeleteMissingSongs(seen); err != nil {
 		log.Printf("[scanner] cleanup missing songs failed: %v", err)
+	}
+	// Moved/renamed files get a new path-derived ID; let playlists follow them.
+	if err := s.store.RelinkFavorites(); err != nil {
+		log.Printf("[scanner] relink favorites failed: %v", err)
 	}
 	log.Printf("[scanner] scan finished: %d songs indexed", count)
 	return count, nil
