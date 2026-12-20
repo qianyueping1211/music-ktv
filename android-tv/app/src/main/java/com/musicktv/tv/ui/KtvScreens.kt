@@ -50,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.musicktv.tv.model.TaskItem
 import androidx.media3.ui.PlayerView
 import com.musicktv.tv.model.DiscoveredServer
 import com.musicktv.tv.model.LrcLine
@@ -182,8 +185,12 @@ fun KtvPlayerScreen(
     durationMs: Long,
     engine: KtvPlayerEngine,
     showControls: Boolean,
-    pendingCount: Int,
-    onQueue: () -> Unit,
+    tasks: List<TaskItem>,
+    onTopQueue: (String) -> Unit,
+    onRemoveQueue: (String) -> Unit,
+    onPriorityTask: (String, Boolean) -> Unit,
+    onCancelTask: (String) -> Unit,
+    onRetryTask: (String) -> Unit,
     onTogglePlay: () -> Unit,
     onReplay: () -> Unit,
     onNext: () -> Unit,
@@ -194,6 +201,31 @@ fun KtvPlayerScreen(
     val song = current.song
     val coverUrl = if (song.hasCover) "$serverUrl/api/covers/${song.id}" else null
     var intro by remember(current.queueId) { mutableStateOf(true) }
+    var queueOpen by remember { mutableStateOf(false) }
+    val pendingCount = tasks.count { (it.autoQueue || it.type == "separate") && it.status in listOf("queued", "running") }
+    if (queueOpen) {
+        Dialog(onDismissRequest = { queueOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val closeFocus = remember { FocusRequester() }
+            AppleGlassCard(
+                Modifier.fillMaxWidth(0.82f).fillMaxHeight(0.78f),
+                cornerRadius = 24.dp,
+                fillColor = Color(0xFF171722)
+            ) {
+                Column(Modifier.fillMaxSize().padding(22.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("已点歌曲", color = Color.White, fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        AppleTvFocusButton("关闭", { queueOpen = false }, modifier = Modifier.focusRequester(closeFocus))
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        TvQueueList(serverUrl, current, tasks, onPriorityTask, onCancelTask, onRetryTask,
+                            roomState.queue, onTopQueue, onRemoveQueue)
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { closeFocus.requestFocus() }
+        }
+    }
     LaunchedEffect(current.queueId) {
         delay(5500)
         intro = false
@@ -235,8 +267,8 @@ fun KtvPlayerScreen(
         // Top KTV Room Marquee Bar (Now Singing -> Up Next)
         val nextSong = roomState.queue.firstOrNull()?.song
         val modeLabel = engine.localModeLabel ?: when (roomState.audioMode) {
-            "accompaniment" -> "纯伴奏"
-            "guide" -> if (engine.hasMultipleAudioTracks) "原唱" else "导唱"
+            "accompaniment" -> "伴唱"
+            "guide" -> if (roomState.current?.song?.fileExt.equals(".mp3", ignoreCase = true)) "导唱" else "原唱"
             else -> "原唱"
         }
         val pitchBadge = when {
@@ -301,7 +333,7 @@ fun KtvPlayerScreen(
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val pad = PaddingValues(14.dp, 10.dp)
-                    AppleTvFocusButton("已点 $total", onQueue, padding = pad)
+                    AppleTvFocusButton("已点 $total", { queueOpen = true }, padding = pad)
                     AppleTvFocusButton(if (roomState.isPlaying) "暂停" else "继续", onTogglePlay,
                         modifier = Modifier.focusRequester(playFocus), padding = pad)
                     AppleTvFocusButton("重唱", onReplay, padding = pad)

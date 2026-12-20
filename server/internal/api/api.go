@@ -61,6 +61,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/songs/{id}", s.handleGetSong)
 	mux.HandleFunc("POST /api/songs/{id}/separate", s.handleSeparateSong)
 
+	mux.HandleFunc("GET /api/favorites", s.handleFavorites)
+	mux.HandleFunc("POST /api/favorites", s.handleFavoriteName)
+	mux.HandleFunc("PATCH /api/favorites/{id}", s.handleFavoriteName)
+	mux.HandleFunc("PUT /api/favorites/{id}/songs/{song}", s.handleFavoriteSong)
+	mux.HandleFunc("DELETE /api/favorites/{id}/songs/{song}", s.handleFavoriteSong)
+
 	// Media Streaming (HTTP Range supported by http.ServeFile)
 	mux.HandleFunc("GET /api/media/{id}", s.handleMedia)
 	mux.HandleFunc("GET /api/media/{id}/vocals", s.handleStemVocals)

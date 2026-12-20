@@ -60,9 +60,8 @@ class KtvPlayerEngine(
         get() = when {
             !localPair -> null
             selectedIndex < 0 -> "切换中"
-            originalIndex == null -> "音轨 ${selectedIndex + 1}"
             selectedIndex == originalIndex -> "原唱"
-            else -> "纯伴奏"
+            else -> "伴唱"
         }
 
     fun markCurrentOriginal() {
@@ -88,7 +87,7 @@ class KtvPlayerEngine(
                 originalIndex = if (localPair) LocalMvTracks.identify(
                     audio.map { (group, index) -> group.getTrackFormat(index).label },
                     localSongKey?.let { mapping.getInt(it, -1) }
-                ) else null
+                ) ?: 0 else null
                 if (detectedMultiAudioTracks && usingDualAudioStems) {
                     usingDualAudioStems = false
                     vocalPlayer.stop()
@@ -264,7 +263,7 @@ class KtvPlayerEngine(
             }
         }
 
-        // 2. Fallback to standard KTV container convention (MKV/igeba: Track 0 = Accomp, Track 1 = Original)
+        // Untagged dual-track MVs use original first.
         if (origIdx < 0 && accompIdx < 0) {
             if (defaultAccompIsTrack0) {
                 accompIdx = 0

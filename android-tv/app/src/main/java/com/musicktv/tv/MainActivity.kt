@@ -519,14 +519,27 @@ class MainActivity : ComponentActivity() {
                             durationMs = durationMs,
                             engine = engine,
                             showControls = showControls,
-                            pendingCount = tasks.count { (it.autoQueue || it.type == "separate") && it.status in listOf("queued","running") },
-                            onQueue = { browse("queue") },
+                            tasks = tasks,
+                            onTopQueue = { qid -> lifecycleScope.launch { client.topQueueItem(qid) } },
+                            onRemoveQueue = { qid -> lifecycleScope.launch { client.removeQueueItem(qid) } },
+                            onPriorityTask = { id, priority -> lifecycleScope.launch {
+                                client.setTaskPriority(id, priority)
+                                client.refreshTasks()
+                            } },
+                            onCancelTask = { id -> lifecycleScope.launch {
+                                client.cancelTask(id)
+                                client.refreshTasks()
+                            } },
+                            onRetryTask = { id -> lifecycleScope.launch {
+                                client.retryTask(id)
+                                client.refreshTasks()
+                            } },
                             onTogglePlay = { client.sendControl("toggle_play") },
                             onReplay = { client.sendControl("replay") },
                             onNext = { client.sendControl("next") },
                             onCycleAudioMode = {
                                 val next = when (roomState.audioMode) {
-                                    "original" -> if (engine.hasMultipleAudioTracks) "accompaniment" else "guide"
+                                    "original" -> if (roomState.current?.song?.fileExt.equals(".mp3", ignoreCase = true)) "guide" else "accompaniment"
                                     "guide" -> "accompaniment"
                                     else -> "original"
                                 }

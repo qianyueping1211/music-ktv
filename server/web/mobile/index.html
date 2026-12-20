@@ -153,6 +153,7 @@
     border-radius: 16px; padding: 16px 8px; font-size: 14px; font-weight: 600;
     display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer;
   }
+  .ctrl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .ctrl-btn.primary { background: var(--accent); border-color: transparent; }
   .ctrl-btn.selected { background: var(--accent-soft); border-color: var(--accent); color: #ff6b81; }
   .slider-row { margin-top: 14px; }
@@ -177,7 +178,7 @@
     background: rgba(22, 22, 28, 0.86); border: 0.5px solid rgba(255,255,255,0.14);
     border-radius: 22px; padding: 6px;
     backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
     box-shadow: 0 10px 30px rgba(0,0,0,0.5);
   }
   .tab {
@@ -319,6 +320,10 @@
   </section>
 
   <!-- Tab 4: Remote -->
+  <section id="view-favorites" class="view">
+    <div class="listhead"><strong>常点歌单</strong><button class="btn-sm" onclick="saveFavoriteName()">新建歌单</button></div>
+    <div id="favoriteLists"></div>
+  </section>
   <section id="view-remote" class="view">
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
@@ -344,7 +349,7 @@
       <h3>原唱 / 导唱 / 伴唱</h3>
       <div class="ctrl-grid">
         <button class="ctrl-btn" id="modeOriginal" onclick="setAudioMode('original')"><span>🎤</span>原唱</button>
-        <button class="ctrl-btn" id="modeGuide" onclick="setAudioMode('guide')"><span>✨</span>导唱</button>
+        <button class="ctrl-btn" id="modeGuide" disabled onclick="setAudioMode('guide')"><span>✨</span>导唱</button>
         <button class="ctrl-btn" id="modeAccomp" onclick="setAudioMode('accompaniment')"><span>🎵</span>纯伴奏</button>
       </div>
       <div class="slider-row">
@@ -392,9 +397,20 @@
 <nav class="tabbar">
   <button class="tab active" data-tab="library" onclick="switchTab('library')"><span class="ico">♫</span>点歌</button>
   <button class="tab" data-tab="queue" onclick="switchTab('queue')"><span class="ico">☷</span>已点<span id="queueBadge" class="tab-badge">0</span></button>
+  <button class="tab" data-tab="favorites" onclick="switchTab('favorites')"><span class="ico">☆</span>常点</button>
   <button class="tab" data-tab="remote" onclick="switchTab('remote')"><span class="ico">🎛️</span>遥控</button>
 </nav>
 
+<dialog id="favoritePicker" style="background:#222230;color:white;border:1px solid #ffffff30;border-radius:18px;width:min(88vw,360px);">
+  <form id="favoritePickerForm">
+    <h3>加入常点歌单</h3>
+    <select id="favoriteChoice" aria-label="选择歌单" required style="width:100%;margin:12px 0;padding:8px;"></select>
+    <div class="listhead">
+      <button class="btn-ghost" type="button" onclick="byId('favoritePicker').close()">取消</button>
+      <button class="btn-sm" type="submit">加入</button>
+    </div>
+  </form>
+</dialog>
 <div id="toast" class="toast"></div>
 
 <div id="lyricModal" class="modal-mask" onclick="if(event.target===this)closeLyricModal()">
@@ -440,9 +456,10 @@ function switchTab(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.getElementById('view-' + name).classList.add('active');
-  const titles = { library: '点歌台', queue: '已点歌单', remote: '遥控面板' };
+  const titles = { library: '点歌台', queue: '已点歌单', favorites: '常点歌单', remote: '遥控面板' };
   document.getElementById('pageTitle').textContent = titles[name] || '点歌台';
   if (name === 'queue') loadTasks();
+  if (name === 'favorites') loadFavorites().catch(e => toast(e.message));
 }
 
 async function api(path, opts = {}) {
@@ -450,6 +467,84 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || '请求失败');
   return data;
+}
+
+let favoriteLists = [];
+let favoriteSongId = '';
+
+async function loadFavorites() {
+  favoriteLists = (await api('/api/favorites')).items;
+  byId('favoriteLists').innerHTML = favoriteLists.map(list => `
+    <article class="task-panel">
+      <div class="listhead">
+        <strong>${esc(list.name)}</strong>
+        <button class="btn-ghost" onclick="saveFavoriteName(${list.id})">改名</button>
+      </div>
+      ${list.songs.map(song => `
+        <div class="song-card">
+          <div class="meta">
+            <div class="title">${esc(song.title || '歌曲已不在本地曲库')}</div>
+            <div class="sub">${esc(song.artist || '')}</div>
+          </div>
+          <div class="actions">
+            ${song.available ? orderButton(song.id) : ''}
+            <button class="btn-ghost" data-favorite="${esc(song.id)}" onclick="removeFavorite(${list.id}, this.dataset.favorite)">移除</button>
+          </div>
+        </div>`).join('') || '<div class="empty">暂无歌曲</div>'}
+    </article>`).join('') || '<div class="empty">还没有常点歌单</div>';
+}
+
+async function saveFavoriteName(id) {
+  const current = favoriteLists.find(list => list.id === id);
+  const name = prompt(id ? '修改歌单名称' : '输入歌单名称', current?.name || '');
+  if (name === null) return;
+  try {
+    const result = await api('/api/favorites' + (id ? '/' + id : ''), {
+      method: id ? 'PATCH' : 'POST', body: JSON.stringify({ name })
+    });
+    await loadFavorites();
+    return result.id;
+  } catch (e) { toast(e.message); }
+}
+
+async function updateFavorite(playlistId, songId, method) {
+  await api('/api/favorites/' + playlistId + '/songs/' + encodeURIComponent(songId), { method });
+  await loadFavorites();
+}
+
+async function pickFavorite(songId) {
+  try {
+    await loadFavorites();
+    if (!favoriteLists.length) {
+      const id = await saveFavoriteName();
+      if (id) {
+        await updateFavorite(id, songId, 'PUT');
+        toast('已加入常点歌单');
+      }
+      return;
+    }
+    favoriteSongId = songId;
+    byId('favoriteChoice').replaceChildren(...favoriteLists.map(list => new Option(list.name, list.id)));
+    byId('favoritePicker').showModal();
+  } catch (e) { toast(e.message); }
+}
+
+byId('favoritePickerForm').onsubmit = async event => {
+  event.preventDefault();
+  const songId = favoriteSongId;
+  const playlistId = byId('favoriteChoice').value;
+  byId('favoritePicker').close();
+  try {
+    await updateFavorite(playlistId, songId, 'PUT');
+    toast('已加入常点歌单');
+  } catch (e) { toast(e.message); }
+};
+
+async function removeFavorite(playlistId, songId) {
+  try {
+    await updateFavorite(playlistId, songId, 'DELETE');
+    toast('已从歌单移除');
+  } catch (e) { toast(e.message); }
 }
 
 async function loadLocalSongs(q = '', offset = 0) {
@@ -486,6 +581,7 @@ async function loadLocalSongs(q = '', offset = 0) {
         <div class="actions">
           ${s.media_type === 'audio' ? `<button class="btn-ghost" onclick="openLyricModal('${s.id}', '${esc(s.title)}', '${esc(s.artist || '')}')">${s.has_lyrics ? '换词' : '搜词'}</button>` : ''}
           ${s.media_type === 'audio' && !s.has_stems && !s.dual_track_mv ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
+          <button class="btn-ghost" data-favorite="${esc(s.id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>
           ${orderButton(s.id)}
         </div>
       </div>
@@ -622,6 +718,7 @@ function renderChoices(el, items) {
         </div>
       </div>
       <div class="actions">
+        ${local ? `<button class="btn-ghost" data-favorite="${esc(s.local_song_id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>` : ''}
         ${local && s.local_media_type==='audio' && !s.has_stems ? `<button class="btn-ghost" data-split="${i}">拆伴奏</button>` : ''}
         ${local ? orderButton(s.local_song_id) : `<button class="btn-sm" data-pick="${i}" ${pending?'disabled':''}>${pending?'准备中':'点歌'}</button>`}
       </div>
@@ -812,16 +909,22 @@ async function control(action, extra = {}) {
   try { await api('/api/room/control', { method: 'POST', body: JSON.stringify({ action, ...extra }) }); }
   catch (e) { toast(e.message); }
 }
-function setAudioMode(mode) { control('audio_mode', { audio_mode: mode }); }
+function supportsGuide() {
+  return roomState.current?.song?.file_ext?.toLowerCase() === '.mp3';
+}
+function setAudioMode(mode) {
+  if (mode !== 'guide' || supportsGuide()) control('audio_mode', { audio_mode: mode });
+}
 function setPitch(semi) { control('pitch', { pitch_semitones: Math.max(-4, Math.min(4, semi)) }); }
 function stepPitch(delta) { setPitch((roomState.pitch_semitones || 0) + delta); }
 function setChannelMode(mode) { control('channel_mode', { channel_mode: mode }); }
 function cycleAudioMode() {
-  const order = ['original', 'guide', 'accompaniment'];
+  const order = supportsGuide() ? ['original', 'guide', 'accompaniment'] : ['original', 'accompaniment'];
   const next = order[(order.indexOf(roomState.audio_mode) + 1) % order.length];
   setAudioMode(next);
 }
 function onVocalSlider(v) {
+  if (!supportsGuide()) return;
   document.getElementById('vocalVal').textContent = v + '%';
   clearTimeout(window._vs);
   window._vs = setTimeout(() => control('vocal_volume', { vocal_volume: v / 100 }), 80);
@@ -901,11 +1004,15 @@ function renderRoom() {
     if (remoteLyricBtn) remoteLyricBtn.style.display = 'none';
   }
 
-  const modeLabels = { original: '原唱', guide: '导唱', accompaniment: '伴奏' };
-  document.getElementById('miniModeBtn').textContent = modeLabels[roomState.audio_mode] || '原唱';
-  document.getElementById('modeOriginal').classList.toggle('selected', roomState.audio_mode === 'original');
-  document.getElementById('modeGuide').classList.toggle('selected', roomState.audio_mode === 'guide');
-  document.getElementById('modeAccomp').classList.toggle('selected', roomState.audio_mode === 'accompaniment');
+  const canGuide = supportsGuide();
+  const mode = !canGuide && roomState.audio_mode === 'guide' ? 'original' : roomState.audio_mode;
+  const modeLabels = { original: '原唱', guide: '导唱', accompaniment: '伴唱' };
+  document.getElementById('modeGuide').disabled = !canGuide;
+  document.getElementById('vocalSlider').disabled = !canGuide;
+  document.getElementById('miniModeBtn').textContent = modeLabels[mode] || '原唱';
+  document.getElementById('modeOriginal').classList.toggle('selected', mode === 'original');
+  document.getElementById('modeGuide').classList.toggle('selected', mode === 'guide');
+  document.getElementById('modeAccomp').classList.toggle('selected', mode === 'accompaniment');
 
   const vPct = Math.round((roomState.vocal_volume ?? 1) * 100);
   document.getElementById('vocalSlider').value = vPct;

@@ -77,6 +77,17 @@ func (s *Store) migrate() error {
 		updated_at INTEGER NOT NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS favorite_playlists (
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS favorite_playlist_songs (
+		id INTEGER PRIMARY KEY,
+		playlist_id INTEGER NOT NULL,
+		song_id TEXT NOT NULL,
+		UNIQUE(playlist_id, song_id)
+	);
+
 	CREATE TABLE IF NOT EXISTS kv_settings (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL

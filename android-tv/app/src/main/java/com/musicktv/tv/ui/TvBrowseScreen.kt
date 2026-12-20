@@ -1120,7 +1120,7 @@ private fun AppleChartCard(
 }
 
 @Composable
-private fun TvQueueList(
+internal fun TvQueueList(
     serverUrl: String,
     current: QueueItem?,
     tasks: List<TaskItem>,

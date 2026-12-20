@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -445,6 +446,11 @@ func (m *Manager) Seek(targetMs int64) model.RoomState {
 
 func (m *Manager) SetAudioMode(mode string) model.RoomState {
 	m.mu.Lock()
+	if mode == "guide" && !m.supportsGuideLocked() {
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap
+	}
 	switch mode {
 	case "accompaniment":
 		m.state.AudioMode = "accompaniment"
@@ -465,6 +471,11 @@ func (m *Manager) SetAudioMode(mode string) model.RoomState {
 
 func (m *Manager) SetVocalVolume(vol float64) model.RoomState {
 	m.mu.Lock()
+	if vol > 0.02 && vol < 0.95 && !m.supportsGuideLocked() {
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap
+	}
 	if vol < 0 {
 		vol = 0
 	}
@@ -605,10 +616,14 @@ func (m *Manager) RefreshSongMetadata(song model.Song) {
 	m.mu.Unlock()
 }
 
+func (m *Manager) supportsGuideLocked() bool {
+	return m.state.Current != nil && strings.EqualFold(m.state.Current.Song.FileExt, ".mp3")
+}
+
 func (m *Manager) applyDefaultAudioModeLocked(song *model.Song) {
 	m.state.PitchSemitones = 0
 	m.state.ChannelMode = "auto"
-	if song.HasStems || song.DualTrackMV {
+	if (song.HasStems || song.DualTrackMV) && (m.state.AudioMode != "guide" || m.supportsGuideLocked()) {
 		// Keep user's preferred mode across songs
 		return
 	}
