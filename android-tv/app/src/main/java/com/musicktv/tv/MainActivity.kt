@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
             val voiceBanner by client.voiceBanner.collectAsState()
             val tasks by client.tasks.collectAsState()
             val libraryVersion by client.libraryVersion.collectAsState()
+            val lyricsVersion by client.lyricsVersion.collectAsState()
             val isListening by isListeningState
             var showControls by showControlsState
             val activityNonce by controlActivityNonce
@@ -207,6 +208,14 @@ class MainActivity : ComponentActivity() {
                     scanning = true
                     discovered = client.discoverLanServers()
                     scanning = false
+                }
+            }
+
+            // Live reload lyrics when user picks/replaces lyrics from mobile remote
+            LaunchedEffect(lyricsVersion) {
+                val cur = roomState.current
+                if (lyricsVersion > 0L && cur != null && cur.song.mediaType == "audio" && serverUrl.isNotBlank()) {
+                    lyrics = client.fetchLyrics(cur.song.id)
                 }
             }
 

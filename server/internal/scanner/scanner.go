@@ -79,7 +79,45 @@ func (s *Scanner) ScanAll() (int, error) {
 // A scan already in progress may have passed the download directory.
 func (s *Scanner) ScanAfterDownload() (int, error) {
 	s.scanLock.Lock()
-	return s.scanLocked()
+	defer s.scanLock.Unlock()
+	if s.downloadsDir == "" {
+		return 0, nil
+	}
+	if _, err := os.Stat(s.downloadsDir); os.IsNotExist(err) {
+		return 0, nil
+	}
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "covers"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
+
+	count := 0
+	err := filepath.WalkDir(s.downloadsDir, func(p string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		mediaType := ""
+		if audioExts[ext] {
+			mediaType = "audio"
+		} else if videoExts[ext] {
+			mediaType = "video"
+		} else {
+			return nil
+		}
+		song := s.buildSong(p, ext, mediaType, "online")
+		if err := s.store.UpsertSong(song); err != nil {
+			log.Printf("[scanner] download upsert %s failed: %v", p, err)
+			return nil
+		}
+		count++
+		return nil
+	})
+	if err != nil {
+		log.Printf("[scanner] download scan error: %v", err)
+		return count, err
+	}
+	log.Printf("[scanner] fast download scan finished: %d files indexed", count)
+	return count, nil
 }
 
 func (s *Scanner) scanLocked() (int, error) {

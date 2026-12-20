@@ -55,6 +55,9 @@ class ServerClient(private val scope: CoroutineScope) {
     private val _libraryVersion = MutableStateFlow(0L)
     val libraryVersion: StateFlow<Long> = _libraryVersion
 
+    private val _lyricsVersion = MutableStateFlow(0L)
+    val lyricsVersion: StateFlow<Long> = _lyricsVersion
+
     fun showVoiceBanner(text: String?) {
         _voiceBanner.value = text
     }
@@ -123,6 +126,10 @@ class ServerClient(private val scope: CoroutineScope) {
                         }
                         "library_updated" -> {
                             _libraryVersion.value = System.currentTimeMillis()
+                        }
+                        "lyrics_updated" -> {
+                            _lyricsVersion.value = System.currentTimeMillis()
+                            _voiceBanner.value = "歌词已更新"
                         }
                     }
                 } catch (_: Exception) {

@@ -66,7 +66,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/media/{id}/vocals", s.handleStemVocals)
 	mux.HandleFunc("GET /api/media/{id}/instrumental", s.handleStemInstrumental)
 	mux.HandleFunc("GET /api/covers/{id}", s.handleCover)
+	mux.HandleFunc("GET /api/lyrics/search", s.handleLyricsSearch)
 	mux.HandleFunc("GET /api/lyrics/{id}", s.handleLyrics)
+	mux.HandleFunc("PUT /api/lyrics/{id}", s.handleSaveLyrics)
 
 	// Room & Playback Control
 	mux.HandleFunc("GET /api/room", s.handleGetRoom)
@@ -170,7 +172,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	http.ServeFile(w, r, song.FilePath)
+	s.serveCompatibleMedia(w, r, song)
 }
 
 func (s *Server) handleStemVocals(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +201,44 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, p)
+}
+
+func (s *Server) handleLyricsSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	items, err := s.lyrics.Search(q)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "歌词搜索失败："+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleSaveLyrics(w http.ResponseWriter, r *http.Request) {
+	song, err := s.store.GetSong(r.PathValue("id"))
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "song not found")
+		return
+	}
+	var body struct {
+		Lrc string `json:"lrc"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Lrc) == "" {
+		writeErr(w, http.StatusBadRequest, "歌词内容不能为空")
+		return
+	}
+	if err := s.lyrics.Save(song.ID, body.Lrc); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.store.SetSongLyrics(song.ID, true)
+	if updated, err := s.store.GetSong(song.ID); err == nil && updated != nil {
+		s.room.RefreshSongMetadata(*updated)
+	}
+	s.room.BroadcastEvent("lyrics_updated", map[string]any{
+		"song_id": song.ID,
+		"ts":      time.Now().UnixMilli(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "song_id": song.ID})
 }
 
 func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
@@ -633,19 +673,29 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 			go func() {
 				_, scanErr := s.scanner.ScanAfterDownload()
 				song, lookupErr := s.store.GetSong(task.SongID)
+				if (lookupErr != nil || song == nil) && task.Title != "" {
+					// Fallback: match by title in case worker/server path normalization differed
+					if matches, _, err := s.store.ListSongs(task.Title, "", 10, 0); err == nil && len(matches) > 0 {
+						sCopy := matches[0]
+						song = &sCopy
+						task.SongID = sCopy.ID
+						lookupErr = nil
+					}
+				}
 				task.Status, task.Progress, task.Message = "completed", 100, body.Message
 				if scanErr != nil || lookupErr != nil || song == nil {
 					task.Status, task.Progress, task.Message = "failed", 0, "下载完成但入库失败，请检查曲库挂载并重新扫描"
 				}
-				// A cancellation or a newer callback invalidates this scan.
-				changed, err := s.store.ApplyWorkerTask(&task, task.UpdatedAt)
+				// Pass expected=0 so concurrent priority/reconcile updates never strand the task at 99%;
+				// ApplyWorkerTask still requires status IN ('running','queued'), so cancelled tasks stay cancelled.
+				changed, err := s.store.ApplyWorkerTask(&task, 0)
 				if err != nil {
 					log.Printf("finish download %s: %v", task.ID, err)
 				}
 				if !changed {
 					return
 				}
-				if task.Status == "completed" && task.AutoQueue {
+				if task.Status == "completed" && task.AutoQueue && song != nil {
 					addedBy := "电视云端下载"
 					if task.Source == "igeba" {
 						addedBy = "i歌霸点唱"

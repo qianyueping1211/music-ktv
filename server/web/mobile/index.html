@@ -242,6 +242,24 @@
   .artist-links {display:flex;gap:8px;overflow:auto;margin:8px 0}
   .artist-links button {flex:none}
   @media(max-width:380px){.actions {flex-direction:column}.board {font-size:14px;padding:11px}}
+  .modal-mask {
+    position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.68);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    display: none; align-items: flex-end; justify-content: center;
+  }
+  .modal-mask.show { display: flex; }
+  .modal-sheet {
+    width: 100%; max-width: 720px; max-height: 84vh; overflow-y: auto;
+    background: #14141c; border: 0.5px solid var(--border);
+    border-radius: 24px 24px 0 0; padding: 18px 16px calc(env(safe-area-inset-bottom) + 20px);
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .lrc-preview { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+  .lrc-textarea {
+    width: 100%; min-height: 96px; margin-top: 8px; padding: 10px;
+    border-radius: 12px; border: 0.5px solid var(--border);
+    background: rgba(255,255,255,0.06); color: var(--text); font-size: 13px;
+  }
 </style>
 </head>
 <body>
@@ -303,10 +321,15 @@
   <!-- Tab 4: Remote -->
   <section id="view-remote" class="view">
     <div class="card">
-      <h3>正在演唱</h3>
-      <div id="remoteNow" style="font-size:18px;font-weight:700;">暂无播放</div>
-      <div id="remoteArtist" style="font-size:13px;color:var(--muted);margin-top:4px;">去曲库点一首歌吧</div>
-      <button hidden id="lyricLookup" class="btn-ghost" style="margin-top:10px" onclick="findLyrics()">搜索并保存歌词</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h3 style="margin-bottom:6px;">正在演唱</h3>
+          <div id="remoteNow" style="font-size:18px;font-weight:700;">暂无播放</div>
+          <div id="remoteArtist" style="font-size:13px;color:var(--muted);margin-top:4px;">去曲库点一首歌吧</div>
+        </div>
+        <button id="remoteLyricBtn" class="btn-ghost" style="display:none;white-space:nowrap;" onclick="openCurrentSongLyrics()">🔍 搜/换歌词</button>
+      </div>
+      <button hidden id="lyricLookup" class="btn-ghost" style="margin-top:10px" onclick="openCurrentSongLyrics()">搜索并更换歌词</button>
       <div id="lyricStatus" role="status" style="font-size:13px;color:var(--muted);margin-top:6px"></div>
     </div>
     <div class="card">
@@ -329,7 +352,7 @@
         <input id="vocalSlider" type="range" min="0" max="100" value="100" oninput="onVocalSlider(this.value)" />
       </div>
       <div class="slider-row">
-        <div class="slider-head"><span>主音量</span><span id="masterVal">85%</span></div>
+        <div class="slider-head"><span>伴奏/音乐音量（调低可突出麦克风）</span><span id="masterVal">85%</span></div>
         <input id="masterSlider" type="range" min="0" max="100" value="85" oninput="onMasterSlider(this.value)" />
       </div>
     </div>
@@ -366,6 +389,29 @@
 </nav>
 
 <div id="toast" class="toast"></div>
+
+<div id="lyricModal" class="modal-mask" onclick="if(event.target===this)closeLyricModal()">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <div>
+        <strong id="lyricModalTitle" style="font-size:16px;">搜索歌词</strong>
+        <div id="lyricModalSub" style="font-size:12px;color:var(--muted);margin-top:2px;">选择后电视大屏立即同步显示</div>
+      </div>
+      <button class="btn-ghost" onclick="closeLyricModal()">关闭</button>
+    </div>
+    <div class="search-wrap" style="margin-bottom:10px;">
+      <span>🔍</span>
+      <input id="lyricSearchInput" type="search" placeholder="输入歌名或歌手搜索歌词" />
+      <button class="btn-sm" onclick="doLyricSearch()">搜索</button>
+    </div>
+    <div id="lyricResults" class="song-list" style="margin-bottom:12px;"></div>
+    <details style="margin-top:10px;">
+      <summary style="font-size:12px;color:var(--muted);cursor:pointer;">手动粘贴 LRC 歌词（搜不到时备用）</summary>
+      <textarea id="manualLrcInput" class="lrc-textarea" placeholder="[00:12.00]粘贴带时间轴的 LRC 歌词..."></textarea>
+      <button class="btn-sm" style="margin-top:8px;width:100%;" onclick="saveManualLyrics()">保存并推送到电视</button>
+    </details>
+  </div>
+</div>
 
 <script>
 let roomState = { queue: [], audio_mode: 'original', vocal_volume: 1, master_volume: 0.85 };
@@ -431,6 +477,7 @@ async function loadLocalSongs(q = '', offset = 0) {
           </div>
         </div>
         <div class="actions">
+          ${s.media_type === 'audio' ? `<button class="btn-ghost" onclick="openLyricModal('${s.id}', '${esc(s.title)}', '${esc(s.artist || '')}')">${s.has_lyrics ? '换词' : '搜词'}</button>` : ''}
           ${s.media_type === 'audio' && !s.has_stems && !s.dual_track_mv ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
           ${orderButton(s.id)}
         </div>
@@ -820,16 +867,19 @@ function renderRoom() {
     document.getElementById('lyricStatus').textContent = '';
   }
   const mini = document.getElementById('miniPlayer');
+  const remoteLyricBtn = document.getElementById('remoteLyricBtn');
   if (cur) {
     mini.classList.remove('hidden');
     document.getElementById('miniTitle').textContent = cur.song.title;
     document.getElementById('miniSub').textContent = (cur.song.artist || '未知歌手') + (roomState.is_playing ? ' · 播放中' : ' · 已暂停');
     document.getElementById('remoteNow').textContent = cur.song.title;
     document.getElementById('remoteArtist').textContent = cur.song.artist || '未知歌手';
+    if (remoteLyricBtn) remoteLyricBtn.style.display = cur.song.media_type === 'audio' ? 'inline-block' : 'none';
   } else {
     mini.classList.add('hidden');
     document.getElementById('remoteNow').textContent = '暂无播放';
     document.getElementById('remoteArtist').textContent = '去曲库点一首歌吧';
+    if (remoteLyricBtn) remoteLyricBtn.style.display = 'none';
   }
 
   const modeLabels = { original: '原唱', guide: '导唱', accompaniment: '伴奏' };
@@ -1026,6 +1076,91 @@ function encodeWav16k(chunks, inRate) {
 setLibSub('charts');
 loadTasks();
 connectWS();
+
+// ---- Lyric Search & Live TV Sync ----
+let lyricTargetSongId = '';
+let lyricCandidates = [];
+
+function openCurrentSongLyrics() {
+  const cur = roomState.current?.song;
+  if (!cur) return;
+  openLyricModal(cur.id, cur.title, cur.artist || '');
+}
+
+function openLyricModal(songId, title, artist) {
+  lyricTargetSongId = songId;
+  document.getElementById('lyricModalTitle').textContent = `歌词 · ${title}`;
+  document.getElementById('lyricSearchInput').value = [title, artist].filter(Boolean).join(' ');
+  document.getElementById('manualLrcInput').value = '';
+  document.getElementById('lyricModal').classList.add('show');
+  doLyricSearch();
+}
+
+function closeLyricModal() {
+  document.getElementById('lyricModal').classList.remove('show');
+}
+
+async function doLyricSearch() {
+  const q = document.getElementById('lyricSearchInput').value.trim();
+  const box = document.getElementById('lyricResults');
+  if (!q) { box.innerHTML = '<div class="empty">请输入歌名或歌手</div>'; return; }
+  box.innerHTML = '<div class="empty">正在搜索在线歌词...</div>';
+  try {
+    const data = await api('/api/lyrics/search?q=' + encodeURIComponent(q));
+    lyricCandidates = data.items || [];
+    if (!lyricCandidates.length) {
+      box.innerHTML = '<div class="empty">未搜到匹配歌词，试试去掉括号/歌手名再搜，或在下方手动粘贴 LRC</div>';
+      return;
+    }
+    box.innerHTML = lyricCandidates.map((c, idx) => `
+      <div class="song-card" style="align-items:flex-start;">
+        <div class="meta">
+          <div class="title">${esc(c.track_name)} <span style="font-weight:400;color:var(--muted);font-size:13px;">· ${esc(c.artist_name || '未知')}</span></div>
+          <div class="sub">
+            <span class="badge ${c.synced ? 'ai' : ''}">${c.synced ? '同步滚动歌词' : '纯文本'}</span>
+            ${c.duration ? `<span class="badge">${fmtDur(c.duration)}</span>` : ''}
+          </div>
+          ${c.preview ? `<div class="lrc-preview">${esc(c.preview)}</div>` : ''}
+        </div>
+        <button class="btn-sm" onclick="applyLyricCandidate(${idx})">应用到电视</button>
+      </div>
+    `).join('');
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function applyLyricCandidate(idx) {
+  const c = lyricCandidates[idx];
+  if (!c || !lyricTargetSongId) return;
+  try {
+    await api('/api/lyrics/' + encodeURIComponent(lyricTargetSongId), {
+      method: 'PUT',
+      body: JSON.stringify({ lrc: c.lrc })
+    });
+    toast('歌词已保存并同步到电视');
+    closeLyricModal();
+    loadLocalSongs(document.getElementById('localSearch').value);
+  } catch (e) { toast(e.message); }
+}
+
+async function saveManualLyrics() {
+  const lrc = document.getElementById('manualLrcInput').value.trim();
+  if (!lrc || !lyricTargetSongId) { toast('请先粘贴歌词内容'); return; }
+  try {
+    await api('/api/lyrics/' + encodeURIComponent(lyricTargetSongId), {
+      method: 'PUT',
+      body: JSON.stringify({ lrc })
+    });
+    toast('自定义歌词已推送到电视');
+    closeLyricModal();
+    loadLocalSongs(document.getElementById('localSearch').value);
+  } catch (e) { toast(e.message); }
+}
+
+document.getElementById('lyricSearchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') doLyricSearch();
+});
 </script>
 </body>
 </html>
