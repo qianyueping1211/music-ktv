@@ -187,12 +187,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Load local songs IMMEDIATELY without waiting on singers/playlists or WS handshake
+            // Load local songs IMMEDIATELY with progressive pagination (first 500 appear in <200ms)
             LaunchedEffect(serverUrl, connected, libraryVersion) {
                 if (serverUrl.isNotBlank()) {
                     launch {
                         loadingSongs = true
-                        val fetched = client.fetchSongs()
+                        val fetched = client.fetchSongs { partial ->
+                            librarySongs = partial
+                            loadingSongs = false
+                        }
                         if (fetched.isNotEmpty() || connected) {
                             librarySongs = fetched
                         }

@@ -342,8 +342,8 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    // Request every page; the NAS caps an individual response at 500 songs.
-    suspend fun fetchSongs(): List<Song> = withContext(Dispatchers.IO) {
+    // Stream pages progressively so the TV shows the first 500 songs immediately instead of waiting for the full library.
+    suspend fun fetchSongs(onProgress: ((List<Song>) -> Unit)? = null): List<Song> = withContext(Dispatchers.IO) {
         val server = baseUrl
         if (server.isBlank()) return@withContext emptyList()
         val songs = linkedMapOf<String, Song>()
@@ -363,6 +363,10 @@ class ServerClient(private val scope: CoroutineScope) {
                     songs[song.id] = song
                 }
                 offset += items.length()
+                if (songs.size > before) {
+                    val snapshot = songs.values.toList()
+                    withContext(Dispatchers.Main) { onProgress?.invoke(snapshot) }
+                }
                 if (songs.size == before || offset >= page.optInt("total", offset)) break
             } while (server == baseUrl)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

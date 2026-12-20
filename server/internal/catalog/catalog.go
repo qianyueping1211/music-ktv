@@ -17,6 +17,8 @@ type Service struct {
 	portraitsDB   *sql.DB
 	portraitMu    sync.RWMutex
 	portraitCache map[string]string
+	langMu        sync.RWMutex
+	langCache     map[string]string
 }
 
 type Status struct {
@@ -58,7 +60,10 @@ type PlaylistSong struct {
 }
 
 func Open(catalogDir string) *Service {
-	s := &Service{portraitCache: make(map[string]string)}
+	s := &Service{
+		portraitCache: make(map[string]string),
+		langCache:     make(map[string]string),
+	}
 	if catalogDir == "" {
 		return s
 	}
@@ -166,6 +171,16 @@ func (s *Service) LookupLanguage(title, artist string) string {
 	}
 	t := strings.TrimSpace(title)
 	a := strings.TrimSpace(artist)
+	cacheKey := t + "|" + a
+	if s.langCache != nil {
+		s.langMu.RLock()
+		if v, ok := s.langCache[cacheKey]; ok {
+			s.langMu.RUnlock()
+			return v
+		}
+		s.langMu.RUnlock()
+	}
+	found := ""
 	var lang string
 	if a != "" {
 		err := s.catalogDB.QueryRow(
@@ -173,17 +188,24 @@ func (s *Service) LookupLanguage(title, artist string) string {
 			t, "%"+a+"%",
 		).Scan(&lang)
 		if err == nil && strings.TrimSpace(lang) != "" {
-			return strings.TrimSpace(lang)
+			found = strings.TrimSpace(lang)
 		}
 	}
-	err := s.catalogDB.QueryRow(
-		`SELECT language FROM source_songs WHERE TRIM(name) = ? LIMIT 1`,
-		t,
-	).Scan(&lang)
-	if err == nil {
-		return strings.TrimSpace(lang)
+	if found == "" {
+		err := s.catalogDB.QueryRow(
+			`SELECT language FROM source_songs WHERE TRIM(name) = ? LIMIT 1`,
+			t,
+		).Scan(&lang)
+		if err == nil {
+			found = strings.TrimSpace(lang)
+		}
 	}
-	return ""
+	if s.langCache != nil {
+		s.langMu.Lock()
+		s.langCache[cacheKey] = found
+		s.langMu.Unlock()
+	}
+	return found
 }
 
 func (s *Service) BuildLocalSingers(songs []model.Song) []SingerItem {
