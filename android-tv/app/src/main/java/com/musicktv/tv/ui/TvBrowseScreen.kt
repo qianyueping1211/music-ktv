@@ -326,7 +326,9 @@ fun TvBrowseScreen(
                                 },
                                 label = title,
                                 selected = !sidebarFocused && (activeTab == id),
-                                modifier = Modifier.focusRequester(tabFocus.getValue(id)),
+                                modifier = Modifier
+                                    .focusRequester(tabFocus.getValue(id))
+                                    .onFocusChanged { if (it.hasFocus && activeTab != id) switchTab(id) },
                                 badge = countLabel(id),
                                 onClick = { switchTab(id) }
                             )
@@ -335,7 +337,9 @@ fun TvBrowseScreen(
                         AppleTvSidebarItem(
                             icon = Icons.Filled.List, label = "已点歌单",
                             selected = !sidebarFocused && activeTab == "queue",
-                            modifier = Modifier.focusRequester(tabFocus.getValue("queue")),
+                            modifier = Modifier
+                                .focusRequester(tabFocus.getValue("queue"))
+                                .onFocusChanged { if (it.hasFocus && activeTab != "queue") switchTab("queue") },
                             badge = total.takeIf { it > 0 }?.toString(), onClick = { switchTab("queue") }
                         )
                     }
@@ -415,7 +419,9 @@ fun TvBrowseScreen(
                             fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         mediaTabs.forEach { (id, title) ->
                             AppleTvFocusButton("$title  ${countLabel(id)}", { switchTab(id) },
-                                modifier = Modifier.focusRequester(tabFocus.getValue(id)),
+                                modifier = Modifier
+                                    .focusRequester(tabFocus.getValue(id))
+                                    .onFocusChanged { if (it.hasFocus && activeTab != id) switchTab(id) },
                                 accent = activeTab == id, padding = PaddingValues(16.dp, 10.dp))
                         }
                     }

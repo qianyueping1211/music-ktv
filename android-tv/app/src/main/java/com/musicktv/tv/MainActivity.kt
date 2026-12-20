@@ -97,17 +97,25 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        // Map phone slider 0..100% onto 0..20% of TV hardware max volume so it never blasts too loud
+        val tvVolumeCapRatio = 0.20f
         fun getTvVolumePct(): Int? {
             val am = audioManager ?: return null
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             if (max <= 0) return null
-            return (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max
+            val effectiveMax = (max * tvVolumeCapRatio).coerceAtLeast(1f)
+            return kotlin.math.round(am.getStreamVolume(AudioManager.STREAM_MUSIC) / effectiveMax * 100f)
+                .toInt()
+                .coerceIn(0, 100)
         }
         fun applyTvVolumePct(pct: Int) {
             val am = audioManager ?: return
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             if (max <= 0) return
-            val target = ((pct.coerceIn(0, 100) * max) + 50) / 100
+            val effectiveMax = (max * tvVolumeCapRatio).coerceAtLeast(1f)
+            val target = kotlin.math.round(pct.coerceIn(0, 100) / 100f * effectiveMax)
+                .toInt()
+                .coerceIn(0, max)
             if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) {
                 runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
             }

@@ -231,6 +231,19 @@ fun KtvPlayerScreen(
         intro = false
     }
 
+    val nextSong = roomState.queue.firstOrNull()?.song
+    val modeLabel = engine.localModeLabel ?: when (roomState.audioMode) {
+        "accompaniment" -> "伴唱"
+        "guide" -> if (roomState.current?.song?.fileExt.equals(".mp3", ignoreCase = true)) "导唱" else "原唱"
+        else -> "原唱"
+    }
+    val pitchBadge = when {
+        roomState.pitchSemitones > 0 -> "升${roomState.pitchSemitones}调"
+        roomState.pitchSemitones < 0 -> "降${-roomState.pitchSemitones}调"
+        else -> ""
+    }
+    val ending = nextSong != null && durationMs - positionMs in 1L..12000L
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (song.mediaType == "video") {
             // Fullscreen MV stage
@@ -254,30 +267,23 @@ fun KtvPlayerScreen(
                     .background(Color.Black)
             )
         } else {
-            // True KTV Cinema Giant-Lyrics Stage (not a music player layout!)
-            AppleAmbientBackground(coverUrl = coverUrl)
-            KtvGiantLyricsStage(
+            // Apple Music Sing (tvOS 18) split-stage for MP3 / audio karaoke
+            AppleMusicSingStage(
+                song = song,
+                coverUrl = coverUrl,
                 lyrics = lyrics,
                 positionMs = positionMs,
-                songTitle = song.title,
-                songArtist = song.artist.ifBlank { "未知歌手" }
+                durationMs = durationMs,
+                isPlaying = roomState.isPlaying,
+                modeLabel = modeLabel,
+                pitchBadge = pitchBadge,
+                nextSongTitle = nextSong?.title,
+                ending = ending
             )
         }
 
-        // Top KTV Room Marquee Bar (Now Singing -> Up Next)
-        val nextSong = roomState.queue.firstOrNull()?.song
-        val modeLabel = engine.localModeLabel ?: when (roomState.audioMode) {
-            "accompaniment" -> "伴唱"
-            "guide" -> if (roomState.current?.song?.fileExt.equals(".mp3", ignoreCase = true)) "导唱" else "原唱"
-            else -> "原唱"
-        }
-        val pitchBadge = when {
-            roomState.pitchSemitones > 0 -> "升${roomState.pitchSemitones}调"
-            roomState.pitchSemitones < 0 -> "降${-roomState.pitchSemitones}调"
-            else -> ""
-        }
-        val ending = nextSong != null && durationMs - positionMs in 1L..12000L
-        AnimatedVisibility(visible = !showControls && (song.mediaType != "video" || intro || ending || !roomState.isPlaying),
+        // Top KTV Room Marquee Bar (for fullscreen video MV only; MP3 stage renders its own clean left meta)
+        AnimatedVisibility(visible = !showControls && song.mediaType == "video" && (intro || ending || !roomState.isPlaying),
             enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -300,7 +306,7 @@ fun KtvPlayerScreen(
             }
         }
 
-        if (!showControls && durationMs > 0L) {
+        if (!showControls && song.mediaType == "video" && durationMs > 0L) {
             val frac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -353,48 +359,6 @@ fun KtvPlayerScreen(
                         color = AppleTvColors.TextSecondary, modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun KtvGiantLyricsStage(
-    lyrics: List<LrcLine>,
-    positionMs: Long,
-    songTitle: String,
-    songArtist: String
-) {
-    // LRC provides line timestamps. Keep the current line centered even on seeks and replays.
-    val index = lyrics.indexOfLast { it.timeMs <= positionMs }
-    val current = lyrics.getOrNull(index)?.text ?: songTitle
-    val next = lyrics.getOrNull(index + 1)
-    val lead = (next?.timeMs ?: 0L) - positionMs
-    val cue = index == -1 && lead in 1L..3000L
-    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp,
-        top = 78.dp, bottom = 42.dp), contentAlignment = Alignment.Center) {
-        val compact = maxHeight < 250.dp
-        val width = maxWidth.value
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
-            if (!compact || cue) {
-                Text(if (cue) "准备开唱   ${(lead + 999) / 1000}" else lyrics.getOrNull(index - 1)?.text.orEmpty(),
-                    color = if (cue) AppleTvColors.Champagne else Color(0x88FFFFFF),
-                    fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            AnimatedContent(targetState = current, transitionSpec = {
-                (fadeIn(tween(120)) + slideInVertically(tween(150)) { it / 5 }) togetherWith
-                    (fadeOut(tween(90)) + slideOutVertically(tween(120)) { -it / 5 })
-            }, label = "currentLyric") { line ->
-                val size = (width * 1.85f / line.length.coerceAtLeast(1))
-                    .coerceIn(24f, if (compact) 36f else 50f)
-                Text(line, color = Color.White, fontSize = size.sp, lineHeight = (size + 10f).sp,
-                    fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
-                    maxLines = if (compact) 2 else 3, overflow = TextOverflow.Ellipsis)
-            }
-            Text(if (lyrics.isEmpty()) "$songArtist  ·  暂无同步歌词" else next?.text.orEmpty(),
-                color = AppleTvColors.Champagne, textAlign = TextAlign.Center,
-                fontSize = if (compact) 22.sp else 30.sp, lineHeight = if (compact) 28.sp else 38.sp,
-                maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
