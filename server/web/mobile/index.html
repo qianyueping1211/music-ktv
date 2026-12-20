@@ -352,8 +352,15 @@
         <input id="vocalSlider" type="range" min="0" max="100" value="100" oninput="onVocalSlider(this.value)" />
       </div>
       <div class="slider-row">
-        <div class="slider-head"><span>伴奏/音乐音量（调低可突出麦克风）</span><span id="masterVal">85%</span></div>
+        <div class="slider-head"><span>🎤 电视/麦克风总音量</span><span id="tvVolVal">70%</span></div>
+        <input id="tvVolSlider" type="range" min="0" max="100" value="70" oninput="onTvVolSlider(this.value)" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>🎵 KTV 伴奏/音乐音量（调低更突出麦声）</span><span id="masterVal">85%</span></div>
         <input id="masterSlider" type="range" min="0" max="100" value="85" oninput="onMasterSlider(this.value)" />
+      </div>
+      <div style="margin-top:12px;">
+        <button class="btn-ghost" style="width:100%;padding:10px;font-weight:600;" onclick="boostMicBalance()">🎤 一键突出麦克风（伴奏 55% + 电视音量微升）</button>
       </div>
     </div>
     <div class="card">
@@ -824,6 +831,18 @@ function onMasterSlider(v) {
   clearTimeout(window._ms);
   window._ms = setTimeout(() => control('master_volume', { master_volume: v / 100 }), 80);
 }
+function onTvVolSlider(v) {
+  document.getElementById('tvVolVal').textContent = v + '%';
+  clearTimeout(window._tvs);
+  window._tvs = setTimeout(() => control('tv_volume', { tv_volume: parseInt(v, 10) }), 80);
+}
+function boostMicBalance() {
+  const curTv = (roomState.tv_volume >= 0 ? roomState.tv_volume : 65);
+  const nextTv = Math.min(100, curTv + 12);
+  control('master_volume', { master_volume: 0.55 });
+  control('tv_volume', { tv_volume: nextTv });
+  toast('已调低伴奏至 55% 并提升电视总音量，突出麦克风');
+}
 
 async function findLyrics() {
   const song = roomState.current?.song;
@@ -895,6 +914,11 @@ function renderRoom() {
   const mPct = Math.round((roomState.master_volume ?? 0.85) * 100);
   document.getElementById('masterSlider').value = mPct;
   document.getElementById('masterVal').textContent = mPct + '%';
+
+  if (typeof roomState.tv_volume === 'number' && roomState.tv_volume >= 0) {
+    document.getElementById('tvVolSlider').value = roomState.tv_volume;
+    document.getElementById('tvVolVal').textContent = roomState.tv_volume + '%';
+  }
 
   const pitch = roomState.pitch_semitones || 0;
   const pEl = document.getElementById('pitchLabel');

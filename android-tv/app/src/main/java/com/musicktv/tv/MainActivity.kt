@@ -3,6 +3,7 @@ package com.musicktv.tv
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -95,6 +96,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        fun getTvVolumePct(): Int? {
+            val am = audioManager ?: return null
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max <= 0) return null
+            return (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max
+        }
+        fun applyTvVolumePct(pct: Int) {
+            val am = audioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max <= 0) return
+            val target = ((pct.coerceIn(0, 100) * max) + 50) / 100
+            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) {
+                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+            }
+        }
+
         val prefs = getSharedPreferences("music_ktv_prefs", Context.MODE_PRIVATE)
         serverUrlState.value = prefs.getString("server_url", null) ?: "http://192.168.3.11:28080"
 
@@ -169,18 +187,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Load local songs IMMEDIATELY without waiting on singers/playlists or WS handshake
             LaunchedEffect(serverUrl, connected, libraryVersion) {
-                if (serverUrl.isNotBlank() && connected) {
-                    loadingSongs = true
-                    val songs = async { client.fetchSongs() }
-                    val singers = async { client.fetchSingers() }
-                    client.refreshTasks()
-                    if (catalogPlaylists.isEmpty() || libraryVersion > 0L) {
-                        catalogPlaylists = client.fetchPlaylists()
+                if (serverUrl.isNotBlank()) {
+                    launch {
+                        loadingSongs = true
+                        val fetched = client.fetchSongs()
+                        if (fetched.isNotEmpty() || connected) {
+                            librarySongs = fetched
+                        }
+                        loadingSongs = false
                     }
-                    librarySingers = singers.await()
-                    librarySongs = songs.await()
-                    loadingSongs = false
+                    if (connected) {
+                        launch { librarySingers = client.fetchSingers() }
+                        launch { client.refreshTasks() }
+                        if (catalogPlaylists.isEmpty() || libraryVersion > 0L) {
+                            launch { catalogPlaylists = client.fetchPlaylists() }
+                        }
+                    }
                 }
             }
 
@@ -257,6 +281,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Sync TV system volume (allows phone to raise TV/mic output while lowering KTV backing track)
+            LaunchedEffect(roomState.tvVolume) {
+                if (roomState.tvVolume in 0..100) {
+                    applyTvVolumePct(roomState.tvVolume)
+                }
+            }
+
             // Sync play/pause & audio mix
             LaunchedEffect(
                 roomState.isPlaying,
@@ -299,7 +330,7 @@ class MainActivity : ComponentActivity() {
                     durationMs = engine.durationMs
                     engine.syncVocalDrift()
                     if (tick % 6 == 0 && engine.primaryPlayer.playbackState == androidx.media3.common.Player.STATE_READY) {
-                        client.sendProgress(positionMs, durationMs, engine.isActuallyPlaying)
+                        client.sendProgress(positionMs, durationMs, engine.isActuallyPlaying, getTvVolumePct())
                     }
                     tick++
                     delay(160)

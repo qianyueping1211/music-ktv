@@ -311,6 +311,7 @@ func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
 		PitchSemitones int     `json:"pitch_semitones"`
 		VocalVolume    float64 `json:"vocal_volume"`
 		MasterVolume   float64 `json:"master_volume"`
+		TvVolume       int     `json:"tv_volume"`
 		PositionMs     int64   `json:"position_ms"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -337,6 +338,8 @@ func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
 		state = s.room.SetVocalVolume(body.VocalVolume)
 	case "master_volume":
 		state = s.room.SetMasterVolume(body.MasterVolume)
+	case "tv_volume":
+		state = s.room.SetTvVolume(body.TvVolume)
 	default:
 		writeErr(w, http.StatusBadRequest, "unknown action")
 		return
@@ -838,6 +841,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			PositionMs     int64   `json:"position_ms"`
 			DurationMs     int64   `json:"duration_ms"`
 			IsPlaying      bool    `json:"is_playing"`
+			TvVolume       *int    `json:"tv_volume"`
 			Action         string  `json:"action"`
 			AudioMode      string  `json:"audio_mode"`
 			ChannelMode    string  `json:"channel_mode"`
@@ -850,6 +854,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		switch msg.Type {
 		case "tv_progress":
 			s.room.UpdateProgress(msg.PositionMs, msg.DurationMs, msg.IsPlaying)
+			if msg.TvVolume != nil {
+				s.room.SyncTvVolumeFromDevice(*msg.TvVolume)
+			}
 		case "tv_ended":
 			s.room.Next()
 		case "control":
@@ -868,6 +875,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				s.room.SetPitch(msg.PitchSemitones)
 			case "vocal_volume":
 				s.room.SetVocalVolume(msg.VocalVolume)
+			case "tv_volume":
+				if msg.TvVolume != nil {
+					s.room.SetTvVolume(*msg.TvVolume)
+				}
 			}
 		}
 	}

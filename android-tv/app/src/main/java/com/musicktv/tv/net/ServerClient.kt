@@ -158,12 +158,15 @@ class ServerClient(private val scope: CoroutineScope) {
         }
     }
 
-    fun sendProgress(posMs: Long, durMs: Long, isPlaying: Boolean) {
+    fun sendProgress(posMs: Long, durMs: Long, isPlaying: Boolean, tvVolumePct: Int? = null) {
         val payload = JSONObject().apply {
             put("type", "tv_progress")
             put("position_ms", posMs)
             put("duration_ms", durMs)
             put("is_playing", isPlaying)
+            if (tvVolumePct != null && tvVolumePct in 0..100) {
+                put("tv_volume", tvVolumePct)
+            }
         }
         ws?.send(payload.toString())
     }

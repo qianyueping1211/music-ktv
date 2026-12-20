@@ -6,14 +6,17 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/musicktv/music-ktv/server/internal/model"
 	_ "modernc.org/sqlite"
 )
 
 type Service struct {
-	catalogDB   *sql.DB
-	portraitsDB *sql.DB
+	catalogDB     *sql.DB
+	portraitsDB   *sql.DB
+	portraitMu    sync.RWMutex
+	portraitCache map[string]string
 }
 
 type Status struct {
@@ -55,7 +58,7 @@ type PlaylistSong struct {
 }
 
 func Open(catalogDir string) *Service {
-	s := &Service{}
+	s := &Service{portraitCache: make(map[string]string)}
 	if catalogDir == "" {
 		return s
 	}
@@ -103,6 +106,15 @@ func (s *Service) LookupPortrait(artist string) string {
 	if clean == "" {
 		return ""
 	}
+	if s.portraitCache != nil {
+		s.portraitMu.RLock()
+		if cached, ok := s.portraitCache[clean]; ok {
+			s.portraitMu.RUnlock()
+			return cached
+		}
+		s.portraitMu.RUnlock()
+	}
+
 	// Try first artist if multi-artist string like "周杰伦/费玉清"
 	candidates := []string{clean}
 	for _, sep := range []string{"/", "、", ",", "&", " feat. ", " ft. "} {
@@ -112,6 +124,7 @@ func (s *Service) LookupPortrait(artist string) string {
 		}
 	}
 
+	found := ""
 	if s.portraitsDB != nil {
 		for _, c := range candidates {
 			key := normalizeKey(c)
@@ -121,11 +134,12 @@ func (s *Service) LookupPortrait(artist string) string {
 				key, c,
 			).Scan(&img)
 			if err == nil && img != "" {
-				return upgradeAvatarURL(img)
+				found = upgradeAvatarURL(img)
+				break
 			}
 		}
 	}
-	if s.catalogDB != nil {
+	if found == "" && s.catalogDB != nil {
 		for _, c := range candidates {
 			var img string
 			err := s.catalogDB.QueryRow(
@@ -133,11 +147,17 @@ func (s *Service) LookupPortrait(artist string) string {
 				c,
 			).Scan(&img)
 			if err == nil && img != "" {
-				return img
+				found = img
+				break
 			}
 		}
 	}
-	return ""
+	if s.portraitCache != nil {
+		s.portraitMu.Lock()
+		s.portraitCache[clean] = found
+		s.portraitMu.Unlock()
+	}
+	return found
 }
 
 func (s *Service) LookupLanguage(title, artist string) string {

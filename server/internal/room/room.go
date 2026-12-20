@@ -39,6 +39,7 @@ func NewManager() *Manager {
 			PitchSemitones: 0,
 			VocalVolume:    1.0,
 			MasterVolume:   0.85,
+			TvVolume:       -1,
 			UpdatedAt:      time.Now().UnixMilli(),
 		},
 		history:    make([]model.QueueItem, 0),
@@ -515,6 +516,37 @@ func (m *Manager) SetChannelMode(mode string) model.RoomState {
 	m.mu.Unlock()
 	m.BroadcastEvent("room_state", snap)
 	return snap
+}
+
+func (m *Manager) SetTvVolume(pct int) model.RoomState {
+	m.mu.Lock()
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	m.state.TvVolume = pct
+	m.state.UpdatedAt = time.Now().UnixMilli()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.BroadcastEvent("room_state", snap)
+	return snap
+}
+
+func (m *Manager) SyncTvVolumeFromDevice(pct int) {
+	if pct < 0 || pct > 100 {
+		return
+	}
+	m.mu.Lock()
+	if m.state.TvVolume == -1 {
+		m.state.TvVolume = pct
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		m.BroadcastEvent("room_state", snap)
+		return
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) SetMasterVolume(vol float64) model.RoomState {

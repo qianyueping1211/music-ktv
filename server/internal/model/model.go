@@ -41,6 +41,7 @@ type RoomState struct {
 	PitchSemitones int         `json:"pitch_semitones"` // -4 .. +4
 	VocalVolume    float64     `json:"vocal_volume"`    // 0.0 - 1.0
 	MasterVolume   float64     `json:"master_volume"`
+	TvVolume       int         `json:"tv_volume"`       // 0 - 100 (-1 = unset)
 	TVConnected    bool        `json:"tv_connected"`
 	ReplayNonce    int64       `json:"replay_nonce"`
 	SeekNonce      int64       `json:"seek_nonce"`

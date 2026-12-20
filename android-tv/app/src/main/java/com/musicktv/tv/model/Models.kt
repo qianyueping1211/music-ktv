@@ -92,6 +92,7 @@ data class RoomState(
     val pitchSemitones: Int = 0,        // -4 .. +4
     val vocalVolume: Float = 1.0f,
     val masterVolume: Float = 0.85f,
+    val tvVolume: Int = -1,
     val replayNonce: Long = 0L,
     val seekNonce: Long = 0L,
     val seekTargetMs: Long = 0L
@@ -209,6 +210,7 @@ object JsonParsers {
             pitchSemitones = obj.optInt("pitch_semitones", 0),
             vocalVolume = obj.optDouble("vocal_volume", 1.0).toFloat(),
             masterVolume = obj.optDouble("master_volume", 0.85).toFloat(),
+            tvVolume = obj.optInt("tv_volume", -1),
             replayNonce = obj.optLong("replay_nonce", 0L),
             seekNonce = obj.optLong("seek_nonce", 0L),
             seekTargetMs = obj.optLong("seek_target_ms", 0L)
