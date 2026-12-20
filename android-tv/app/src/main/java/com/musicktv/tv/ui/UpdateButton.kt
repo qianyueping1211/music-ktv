@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -58,7 +61,19 @@ internal fun UpdateButton(serverUrl: String) {
         title = { Text("Music KTV · 当前版本 v$current") },
         text = { Text(message) },
         confirmButton = {
-            if (available != null && !download) AppleTvFocusButton("下载并安装", { download = true }, accent = true)
+            if (available != null && !download) {
+                val downloadFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    runCatching { downloadFocus.requestFocus() }
+                }
+                AppleTvFocusButton(
+                    text = "下载并安装",
+                    onClick = { download = true },
+                    modifier = Modifier.focusRequester(downloadFocus),
+                    accent = true
+                )
+            }
         },
         dismissButton = { AppleTvFocusButton("关闭", { visible = false }) }
     )
