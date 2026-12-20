@@ -128,11 +128,8 @@ class KtvPlayerEngine(
     fun loadSong(baseUrl: String, song: Song, playWhenReady: Boolean) {
         currentSongId = song.id
         currentSongIsVideo = song.mediaType == "video"
-        val ext = song.fileExt.lowercase()
-        defaultAccompIsTrack0 = currentSongIsVideo && (song.source == "igeba" || ext in setOf(".mkv", ".mpg", ".mpeg"))
-        localSongKey = if (currentSongIsVideo && song.source in setOf("local", "local_ktv")) {
-            "$baseUrl/${song.id}"
-        } else null
+        defaultAccompIsTrack0 = false
+        localSongKey = if (currentSongIsVideo) "$baseUrl/${song.id}" else null
         localPair = false
         originalIndex = null
         selectedIndex = -1
