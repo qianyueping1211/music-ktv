@@ -25,9 +25,21 @@ func TestLyricsPersistence(t *testing.T) {
 			}
 		}
 		s := New(dir)
-		calls := 0
+		neteaseCalls, lrclibCalls := 0, 0
 		s.client.Transport = lyricTransport(func(r *http.Request) (*http.Response, error) {
-			calls++
+			switch r.URL.Hostname() {
+			case "music.163.com":
+				neteaseCalls++
+				if r.URL.Query().Get("s") != "测试 歌手" {
+					t.Fatal("missing title or artist in Netease search")
+				}
+				body := `{"result":{"songs":[]}}`
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			case "lrclib.net":
+				lrclibCalls++
+			default:
+				t.Fatalf("unexpected lyric host: %s", r.URL.Hostname())
+			}
 			if r.URL.Query().Get("artist_name") != "歌手" {
 				t.Fatal("missing artist")
 			}
@@ -40,8 +52,8 @@ func TestLyricsPersistence(t *testing.T) {
 		}
 		for i := 0; i < 2; i++ {
 			line, storage, err := s.GetOrFetch(song)
-			if err != nil || storage != want || line != "[00:01.25]demo" || calls != 1 {
-				t.Fatal(line, storage, calls, err)
+			if err != nil || storage != want || line != "[00:01.25]demo" || neteaseCalls != 1 || lrclibCalls != 1 {
+				t.Fatal(line, storage, neteaseCalls, lrclibCalls, err)
 			}
 		}
 		if data, _ := os.ReadFile(sidecar); existing && string(data) != "plain" {
