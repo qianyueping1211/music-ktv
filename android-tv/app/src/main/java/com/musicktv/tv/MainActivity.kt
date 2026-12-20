@@ -174,6 +174,11 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = serverUrl.isNotBlank()) {
                 when {
                     page == Page.PLAYER && showControls -> showControls = false
+                    page == Page.PLAYER -> goHome()
+                    page != Page.HOME && roomState.current != null -> {
+                        showControls = false
+                        page = Page.PLAYER
+                    }
                     page != Page.HOME -> goHome()
                     else -> {
                         val now = System.currentTimeMillis()
