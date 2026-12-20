@@ -189,9 +189,6 @@ fun TvBrowseScreen(
     val tabFocus = remember {
         listOf("home", "online", "library", "charts", "audio", "queue").associateWith { FocusRequester() }
     }
-    BackHandler(activeTab == "online" && onlineQuery.isEmpty() && !searched) {
-        onHome()
-    }
     var sidebarFocused by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<String?>(null) }
 
@@ -243,9 +240,7 @@ fun TvBrowseScreen(
         searchRequest = null
     }
     BackHandler(activeTab == "charts" && activeChart != null) { leaveChart() }
-    BackHandler(activeTab == "singers") {
-        if (selectedArtistFilter == null) onHome() else leaveSinger()
-    }
+    BackHandler(activeTab == "singers" && selectedArtistFilter != null) { leaveSinger() }
     LaunchedEffect(activeChart, activeTab) {
         if (activeTab != "charts") return@LaunchedEffect
         val chart = activeChart ?: return@LaunchedEffect
