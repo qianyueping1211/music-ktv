@@ -305,37 +305,40 @@ def run_demucs_two_stems(input_path: Path, stems_out_dir: Path, job_id: str = ""
 
 
 def mux_dual_track_video(video_path: Path, instrumental_path: Path) -> Path:
-    dual_path = video_path.with_name(f"{video_path.stem} [DUAL].mp4")
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(video_path),
-        "-i",
-        str(instrumental_path),
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-metadata:s:a:0",
-        "title=Original",
-        "-metadata:s:a:1",
-        "title=Accompaniment",
-        "-movflags",
-        "+faststart",
-        str(dual_path),
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-    if res.returncode != 0:
-        raise RuntimeError(f"ffmpeg mux dual-track failed: {res.stderr[-300:]}")
+    dual_path = video_path.with_suffix(".mp4")
+    with tempfile.TemporaryDirectory(dir=video_path.parent) as tmp:
+        output = Path(tmp) / "muxed.mp4"
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video_path),
+            "-i",
+            str(instrumental_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-metadata:s:a:0",
+            "title=Original",
+            "-metadata:s:a:1",
+            "title=Accompaniment",
+            "-movflags",
+            "+faststart",
+            str(output),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if res.returncode != 0:
+            raise RuntimeError(f"ffmpeg mux dual-track failed: {res.stderr[-300:]}")
+        output.replace(dual_path)
     return dual_path
 
 
@@ -358,6 +361,19 @@ def _igeba_target_dir(artist: str, number: str) -> Path:
     return folder
 
 
+def _probe_igeba_tracks(job_id: str, media: Path) -> bool:
+    probe = run_cancellable(job_id, [
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", "matroska",
+        "-show_entries", "stream=codec_type", "-of", "json", str(media),
+    ])
+    if probe.returncode:
+        raise igeba.IgebaError("无法读取 MKV")
+    tracks = [s.get("codec_type") for s in json.loads(probe.stdout)["streams"]]
+    if "video" not in tracks or "audio" not in tracks:
+        raise igeba.IgebaError("MV 缺少视频或音频轨")
+    return tracks.count("audio") >= 2
+
+
 def process_igeba(req: DownloadJobRequest) -> None:
     previous = -1
 
@@ -375,30 +391,27 @@ def process_igeba(req: DownloadJobRequest) -> None:
         number = req.url.split(":")[1]
         folder = _igeba_target_dir(req.artist, number)
         base = sanitize_filename(f"{req.artist} - {req.title}" if req.artist else req.title, 54)
-        single = folder / f"{base} [igeba].mkv"
-        dual = folder / f"{base} [igeba] [dual].mkv"
-        target = dual if dual.is_file() else single
-        if not target.is_file():
+        target = folder / f"{base}.mkv"
+        # Reuse old downloads so a naming change does not invalidate library entries.
+        legacy_dual = folder / f"{base} [igeba] [dual].mkv"
+        legacy_single = folder / f"{base} [igeba].mkv"
+        if target.is_file():
+            dual_track = _probe_igeba_tracks(req.job_id, target)
+        elif legacy_dual.is_file() or legacy_single.is_file():
+            target = legacy_dual if legacy_dual.is_file() else legacy_single
+            dual_track = target == legacy_dual
+        else:
             report(0, "正在解析 i歌霸歌曲")
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 part = Path(tmp) / "media.part"
                 igeba.download(number, part, lambda: is_cancelled(req.job_id), report)
-                probe = run_cancellable(req.job_id, [
-                    "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", "matroska",
-                    "-show_entries", "stream=codec_type", "-of", "json", str(part)
-                ])
-                if probe.returncode:
-                    raise igeba.IgebaError("无法读取 MKV")
-                tracks = [s.get("codec_type") for s in json.loads(probe.stdout)["streams"]]
-                if "video" not in tracks or "audio" not in tracks:
-                    raise igeba.IgebaError("MV 缺少视频或音频轨")
-                target = dual if tracks.count("audio") >= 2 else single
+                dual_track = _probe_igeba_tracks(req.job_id, part)
                 if not is_cancelled(req.job_id):
                     part.replace(target)
         if is_cancelled(req.job_id):
             raise igeba.IgebaError("已取消")
         report(100, "i歌霸 MV 已入库", "completed", song_id=song_id_from_path(str(target)),
-               file_path=str(target), dual_track_mv=target == dual, has_stems=False)
+               file_path=str(target), dual_track_mv=dual_track, has_stems=False)
     except Exception as exc:
         # Transport exceptions may contain temporary signed URLs.
         if is_cancelled(req.job_id):
@@ -553,7 +566,8 @@ def process_download_job(req: DownloadJobRequest) -> None:
                     }
                 )
                 dual_file = mux_dual_track_video(downloaded, stems_dir / "instrumental.m4a")
-                downloaded.unlink(missing_ok=True)
+                if downloaded != dual_file:
+                    downloaded.unlink(missing_ok=True)
                 downloaded = dual_file
                 dual_mv = True
 

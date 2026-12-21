@@ -392,7 +392,7 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	dualTrackMV := false
 	if mediaType == "video" && strings.Contains(strings.ToLower(base), "[dual]") {
 		dualTrackMV = true
-	} else if mediaType == "video" && (defaultSource == "local_ktv" || defaultSource == "local") {
+	} else if mediaType == "video" {
 		dualTrackMV = s.dualVideo(filePath, ext)
 	}
 
@@ -402,7 +402,8 @@ func (s *Scanner) buildSong(filePath, ext, mediaType, defaultSource string) mode
 	// Preserve KTV priority even when a local filename has a provider tag.
 	if defaultSource != "local_ktv" {
 		lowerBase := strings.ToLower(base)
-		if strings.Contains(lowerBase, "[igeba]") {
+		if strings.Contains(lowerBase, "[igeba]") || (defaultSource == "online" &&
+			s.downloadsDir != "" && isSubPath(filepath.Join(s.downloadsDir, "igeba"), filePath)) {
 			source = "igeba"
 		} else if strings.Contains(lowerBase, "[bilibili]") {
 			source = "bilibili"

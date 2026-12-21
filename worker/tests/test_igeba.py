@@ -75,9 +75,28 @@ class IgebaTest(unittest.TestCase):
                 result = callback.call_args.args[0]
                 self.assertEqual(result["status"], "completed")
                 self.assertTrue(result["dual_track_mv"])
-                self.assertTrue(Path(result["file_path"]).parent.name == "周杰伦")
+                self.assertEqual(Path(result["file_path"]).parent.name, "周杰伦")
+                self.assertEqual(Path(result["file_path"]).name, "周杰伦 - 晴天.mkv")
             download.assert_called_once()
             self.assertEqual(len(list((Path(ktv_dir) / "周杰伦").glob("*.mkv"))), 1)
+
+    def test_mux_uses_clean_name_and_keeps_original_until_success(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "晴天 [bilibili].mp4"
+            source.write_bytes(b"original")
+
+            def ffmpeg(cmd, **kwargs):
+                output = Path(cmd[-1])
+                self.assertNotEqual(output, source)
+                self.assertEqual(source.read_bytes(), b"original")
+                output.write_bytes(b"dual")
+                return main.subprocess.CompletedProcess(cmd, 0)
+
+            with patch.object(main.subprocess, "run", side_effect=ffmpeg):
+                result = main.mux_dual_track_video(source, Path(folder) / "backing.m4a")
+            self.assertEqual(result, source)
+            self.assertEqual(result.read_bytes(), b"dual")
+            self.assertEqual(list(Path(folder).glob("*.mp4")), [source])
 
     def test_job_fallback_without_ktv_dir(self):
         req = main.DownloadJobRequest(job_id="test2", url="igeba:002", source="igeba", title="稻香", artist="周杰伦")
