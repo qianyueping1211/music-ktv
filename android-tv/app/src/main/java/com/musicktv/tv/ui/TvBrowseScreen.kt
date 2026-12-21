@@ -16,6 +16,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -224,7 +229,7 @@ fun TvBrowseScreen(
                 if (first == null) tabFocus.getValue("home").requestFocus()
                 else pendingFocus = "singer:${first.name}"
             }
-            !rankings || playlists.isEmpty() -> tabFocus.getValue(startTab).requestFocus()
+            !rankings -> tabFocus.getValue(startTab).requestFocus()
         }
     }
     LaunchedEffect(searchRequest, onlineSource, onlineQuery) {
@@ -433,8 +438,9 @@ fun TvBrowseScreen(
                         horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         RoomMark()
                         Text("i歌霸精选榜单", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Color.White)
-                        AppleTvFocusButton("↑  首页", onHome, modifier = Modifier.focusRequester(tabFocus.getValue("charts")),
-                            padding = PaddingValues(18.dp, 9.dp))
+                        if (activeChart == null) {
+                            Text("↑ 上键返回第一屏", color = AppleTvColors.TextSecondary, fontSize = 15.sp)
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -662,7 +668,7 @@ fun TvBrowseScreen(
                             if (playlists.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "将 igeba_catalog.db 放入 NAS data/catalog/ 目录即可解锁 70 个 KTV 榜单",
+                                        "将 igeba_catalog.db 放入 NAS data/catalog/ 目录即可解锁 70 个 KTV 榜单 · 按返回键回首页",
                                         color = AppleTvColors.TextSecondary,
                                         fontSize = 20.sp
                                     )
@@ -685,7 +691,14 @@ fun TvBrowseScreen(
                                         }
                                         AppleChartCard(
                                             playlist = pl,
-                                            modifier = target("chart:${pl.number}:${pl.packageType}"),
+                                            modifier = target("chart:${pl.number}:${pl.packageType}")
+                                                .onPreviewKeyEvent { event ->
+                                                    // Top row of the second screen: ↑ goes straight back to the first screen.
+                                                    if (rankings && index < 2 && event.key == Key.DirectionUp) {
+                                                        if (event.type == KeyEventType.KeyDown) onHome()
+                                                        true
+                                                    } else false
+                                                },
                                             onClick = {
                                                 pendingFocus = "chartSong"
                                                 activeChart = pl
@@ -711,7 +724,7 @@ fun TvBrowseScreen(
                                 )
                                 AppleTvFocusButton(
                                     text = if (rankings) "← 返回榜单" else "← 返回歌手",
-                                    modifier = Modifier.focusRequester(chartBack).focusProperties { left = tabFocus.getValue("charts") },
+                                    modifier = Modifier.focusRequester(chartBack).focusProperties { if (!rankings) left = tabFocus.getValue("charts") },
                                     fontSize = 15.sp,
                                     padding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
                                     onClick = { leaveChart() }
