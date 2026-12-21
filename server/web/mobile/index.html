@@ -98,9 +98,10 @@
   }
   .segmented.cols3 { grid-template-columns: 1fr 1fr 1fr; }
   .singer-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
   }
   .singer-card {
+    min-width: 0; width: 100%; overflow: hidden;
     background: var(--glass); border: 0.5px solid var(--border); border-radius: 18px;
     padding: 14px 8px; text-align: center; cursor: pointer; backdrop-filter: blur(18px);
   }
@@ -684,6 +685,7 @@ function renderSingers(limit = 60) {
   if (items.length > limit) {
     const more = document.createElement('button');
     more.className = 'btn-ghost';
+    more.style.gridColumn = '1 / -1';
     more.textContent = '更多歌手';
     more.onclick = () => renderSingers(limit + 60);
     el.appendChild(more);
