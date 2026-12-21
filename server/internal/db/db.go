@@ -171,6 +171,29 @@ func (s *Store) UpsertSong(song model.Song) error {
 	return err
 }
 
+func (s *Store) SongCount() (int, error) {
+	var total int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM songs`).Scan(&total)
+	return total, err
+}
+
+func (s *Store) ExistingSongIDs() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT id FROM songs`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) DeleteMissingSongs(existingIDs map[string]bool) error {
 	rows, err := s.db.Query(`SELECT id FROM songs`)
 	if err != nil {

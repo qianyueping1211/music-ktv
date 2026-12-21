@@ -811,11 +811,24 @@ func (s *Server) reconcileOnce(cutoff int64) error {
 }
 
 func (s *Server) handleAdminScan(w http.ResponseWriter, r *http.Request) {
+	mode := r.URL.Query().Get("mode")
+	if mode != "full" {
+		mode = "incremental"
+	}
+	if s.scanner.IsScanning() {
+		writeJSON(w, http.StatusAccepted, map[string]any{"started": false, "scanning": true, "mode": mode})
+		return
+	}
 	go func() {
-		count, _ := s.scanner.ScanAll()
-		s.room.BroadcastEvent("library_updated", map[string]any{"count": count})
+		var count int
+		if mode == "full" {
+			count, _ = s.scanner.ScanAll()
+		} else {
+			count, _ = s.scanner.ScanIncremental()
+		}
+		s.room.BroadcastEvent("library_updated", map[string]any{"count": count, "mode": mode})
 	}()
-	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "mode": mode})
 }
 
 func (s *Server) handleAdminSeparateAll(w http.ResponseWriter, r *http.Request) {

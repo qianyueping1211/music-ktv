@@ -76,6 +76,87 @@ func (s *Scanner) ScanAll() (int, error) {
 	return s.scanLocked()
 }
 
+// ScanIncremental indexes only files whose path-derived ID is not yet in the database.
+// It never deletes existing rows, so a temporary mount issue cannot wipe the library.
+func (s *Scanner) ScanIncremental() (int, error) {
+	if !s.scanLock.TryLock() {
+		return 0, nil
+	}
+	defer s.scanLock.Unlock()
+	s.mu.Lock()
+	s.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.mu.Unlock()
+	}()
+
+	existing, err := s.store.ExistingSongIDs()
+	if err != nil {
+		return 0, err
+	}
+
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "covers"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
+	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
+
+	added := 0
+	dirs := []struct {
+		path   string
+		source string
+	}{
+		{s.ktvDir, "local_ktv"},
+		{s.musicDir, "local"},
+		{s.downloadsDir, "online"},
+	}
+
+	for _, d := range dirs {
+		if d.path == "" {
+			continue
+		}
+		if _, err := os.Stat(d.path); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(d.path, func(p string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil || entry.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			mediaType := ""
+			if audioExts[ext] {
+				mediaType = "audio"
+			} else if videoExts[ext] {
+				mediaType = "video"
+			} else {
+				return nil
+			}
+			if existing[SongIDFromPath(p)] {
+				return nil
+			}
+			song := s.buildSong(p, ext, mediaType, d.source)
+			if err := s.store.UpsertSong(song); err != nil {
+				log.Printf("[scanner] incremental upsert %s failed: %v", p, err)
+				return nil
+			}
+			existing[song.ID] = true
+			added++
+			return nil
+		})
+		if err != nil {
+			log.Printf("[scanner] incremental walk %s error: %v", d.path, err)
+		}
+	}
+
+	if added > 0 {
+		if err := s.store.RelinkFavorites(); err != nil {
+			log.Printf("[scanner] relink favorites failed: %v", err)
+		}
+	}
+	log.Printf("[scanner] incremental scan finished: %d new songs added", added)
+	return added, nil
+}
+
 // IndexFile indexes a single newly downloaded media file without walking the entire library.
 func (s *Scanner) IndexFile(filePath string) (*model.Song, error) {
 	if filePath == "" {

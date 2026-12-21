@@ -50,11 +50,15 @@ func main() {
 	rm := room.NewManager()
 	wk := workerclient.New(workerURL)
 
-	go func() {
-		if _, err := sc.ScanAll(); err != nil {
-			log.Printf("initial scan error: %v", err)
-		}
-	}()
+	if n, err := store.SongCount(); err == nil && n > 0 {
+		log.Printf("[music-ktv] loaded %d songs from database (skipping startup scan; use /admin for incremental/full scan)", n)
+	} else {
+		go func() {
+			if _, err := sc.ScanAll(); err != nil {
+				log.Printf("initial scan error: %v", err)
+			}
+		}()
+	}
 
 	cfg, _ := store.GetSettings()
 	discovery.StartUDPResponder(port, cfg.ServerName)

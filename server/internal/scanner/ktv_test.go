@@ -68,3 +68,42 @@ func TestKTVExportName(t *testing.T) {
 		t.Fatal(title, artist, language)
 	}
 }
+
+func TestScanIncremental(t *testing.T) {
+	root := t.TempDir()
+	store, err := db.Open(filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ktv := filepath.Join(root, "KTV")
+	first := filepath.Join(ktv, "胡夏", "胡夏 - 那些年.mkv")
+	if err := os.MkdirAll(filepath.Dir(first), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first, []byte("a"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sc := New(store, nil, ktv, "", "", t.TempDir())
+	if added, err := sc.ScanIncremental(); err != nil || added != 1 {
+		t.Fatalf("first incremental: added=%d err=%v", added, err)
+	}
+	// Re-running with no new files adds 0
+	if added, err := sc.ScanIncremental(); err != nil || added != 0 {
+		t.Fatalf("second incremental: added=%d err=%v", added, err)
+	}
+	// Removing first and adding second: incremental adds second and does NOT delete first
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(ktv, "胡夏", "胡夏 - 爱江山更爱美人.mkv")
+	if err := os.WriteFile(second, []byte("b"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := sc.ScanIncremental(); err != nil || added != 1 {
+		t.Fatalf("third incremental: added=%d err=%v", added, err)
+	}
+	if total, err := store.SongCount(); err != nil || total != 2 {
+		t.Fatalf("expected 2 songs kept after incremental scan, got %d (err=%v)", total, err)
+	}
+}

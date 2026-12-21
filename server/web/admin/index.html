@@ -53,7 +53,7 @@
   <div class="sub">NAS 曲库索引 · Demucs AI 伴奏队列 · 在线源设置</div>
 
   <div class="grid">
-    <div class="stat"><div class="label">曲库总数</div><div class="val" id="stSongs">-</div></div>
+    <div class="stat"><div class="label">曲库总数 <span id="stScanState" style="color:#0a84ff;margin-left:6px;"></span></div><div class="val" id="stSongs">-</div></div>
     <div class="stat"><div class="label">媒体工坊 (Worker)</div><div class="val" id="stWorker">-</div></div>
     <div class="stat"><div class="label">手机点歌地址</div><div class="val" style="font-size:16px;margin-top:12px;"><a href="/m/" style="color:#0a84ff;text-decoration:none;">/m/ 打开点歌台 ↗</a></div></div>
   </div>
@@ -61,9 +61,11 @@
   <div class="panel">
     <h2>曲库与 AI 伴奏</h2>
     <div class="row">
-      <button onclick="scanNow()">重新扫描 NAS 曲库</button>
+      <button onclick="scanNow('incremental')">增量扫描新增歌曲（推荐）</button>
+      <button class="secondary" onclick="scanNow('full')">全量扫描（重建并清理缺失）</button>
       <button class="secondary" onclick="separateAll()">批量为未分离 MP3 拆伴奏</button>
     </div>
+    <p style="color:var(--muted);font-size:12px;margin:10px 0 0;">服务重启默认直接读取数据库，不再自动全量扫描；新放歌曲点「增量扫描」，删除或批量整理目录后点「全量扫描」。</p>
   </div>
 
   <div class="panel">
@@ -101,6 +103,7 @@ async function refresh() {
     fetch('/api/admin/settings').then(r => r.json()),
   ]);
   document.getElementById('stSongs').textContent = songs.total ?? 0;
+  document.getElementById('stScanState').textContent = health.scanning ? '· 扫描中…' : '';
   document.getElementById('stWorker').textContent = health.worker?.status === 'ok' ? '在线' : '离线';
   document.getElementById('serverName').value = cfg.server_name || 'Music KTV';
   document.getElementById('asrUrl').value = cfg.asr_url || 'http://192.168.3.11:8780';
@@ -122,9 +125,16 @@ async function refresh() {
   }
 }
 
-async function scanNow() {
-  await fetch('/api/admin/scan', { method: 'POST' });
-  alert('已开始后台扫描曲库');
+async function scanNow(mode = 'incremental') {
+  if (mode === 'full' && !confirm('全量扫描会遍历所有目录并清理磁盘上已不存在的歌曲记录，确认开始吗？')) {
+    return;
+  }
+  const r = await fetch('/api/admin/scan?mode=' + encodeURIComponent(mode), { method: 'POST' }).then(x => x.json());
+  if (r.scanning) {
+    alert('当前已有扫描任务正在运行，请稍候刷新');
+  } else {
+    alert(mode === 'full' ? '已开始后台全量扫描' : '已开始后台增量扫描（仅入库新增歌曲）');
+  }
   setTimeout(refresh, 1500);
 }
 async function separateAll() {
