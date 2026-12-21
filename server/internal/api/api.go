@@ -406,12 +406,13 @@ func (s *Server) writeSearchResults(w http.ResponseWriter, items []model.OnlineR
 }
 
 type downloadOrder struct {
-	URL          string `json:"url"`
-	Title        string `json:"title"`
-	Artist       string `json:"artist"`
-	Source       string `json:"source"`
-	AutoSeparate *bool  `json:"auto_separate"`
-	AutoQueue    bool   `json:"auto_queue"`
+	URL                string `json:"url"`
+	Title              string `json:"title"`
+	Artist             string `json:"artist"`
+	Source             string `json:"source"`
+	AutoSeparate       *bool  `json:"auto_separate"`
+	AutoQueue          bool   `json:"auto_queue"`
+	FavoritePlaylistID int64  `json:"favorite_playlist_id,omitempty"`
 }
 
 func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
@@ -437,7 +438,7 @@ func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var body downloadOrder
-	if json.Unmarshal([]byte(raw), &body) != nil || !body.AutoQueue || body.URL == "" {
+	if json.Unmarshal([]byte(raw), &body) != nil || (!body.AutoQueue && body.FavoritePlaylistID <= 0) || body.URL == "" {
 		writeErr(w, 409, "旧任务没有保存来源，请重新搜歌")
 		return
 	}
@@ -456,6 +457,10 @@ func (s *Server) startOrder(w http.ResponseWriter, body downloadOrder) {
 	cfg, _ := s.store.GetSettings()
 	if body.Source == "youtube" && youtubeProxy(cfg) == "" {
 		writeErr(w, 400, "请先启用 YouTube 并配置代理")
+		return
+	}
+	if body.FavoritePlaylistID > 0 && !s.store.FavoriteExists(body.FavoritePlaylistID) {
+		writeErr(w, http.StatusNotFound, "歌单不存在")
 		return
 	}
 	if body.Source == "igeba" {
@@ -715,12 +720,28 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 				if !changed {
 					return
 				}
-				if task.Status == "completed" && task.AutoQueue && song != nil {
-					addedBy := "电视云端下载"
-					if task.Source == "igeba" {
-						addedBy = "i歌霸点唱"
+				if task.Status == "completed" && song != nil {
+					if rawOrder := s.store.OrderData(task.ID); rawOrder != "" {
+						var order downloadOrder
+						if json.Unmarshal([]byte(rawOrder), &order) == nil && order.FavoritePlaylistID > 0 {
+							if err := s.store.SetFavoriteSong(order.FavoritePlaylistID, song.ID, true); err != nil {
+								log.Printf("auto-add favorite %d song %s failed: %v", order.FavoritePlaylistID, song.ID, err)
+							} else {
+								s.room.BroadcastEvent("favorites_updated", map[string]any{
+									"playlist_id": order.FavoritePlaylistID,
+									"song_id":     song.ID,
+									"title":       song.Title,
+								})
+							}
+						}
 					}
-					s.room.AddPreparedSong(*song, addedBy, task.Priority)
+					if task.AutoQueue {
+						addedBy := "电视云端下载"
+						if task.Source == "igeba" {
+							addedBy = "i歌霸点唱"
+						}
+						s.room.AddPreparedSong(*song, addedBy, task.Priority)
+					}
 				}
 				s.room.BroadcastEvent("task_update", task)
 				s.room.BroadcastEvent("library_updated", map[string]any{"ts": time.Now().UnixMilli()})

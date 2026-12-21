@@ -160,6 +160,15 @@ func (s *Store) SaveFavoriteName(id int64, name string) (int64, error) {
 	return id, nil
 }
 
+func (s *Store) FavoriteExists(id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	var exists bool
+	_ = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM favorite_playlists WHERE id = ?)", id).Scan(&exists)
+	return exists
+}
+
 func (s *Store) SetFavoriteSong(playlist int64, song string, add bool) error {
 	if !add {
 		_, err := s.db.Exec("DELETE FROM favorite_playlist_songs WHERE playlist_id = ? AND song_id = ?", playlist, song)

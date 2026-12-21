@@ -308,6 +308,12 @@ func (s *Store) FailedOrder(id string) (string, string, string, error) {
 	return kind, raw, song, err
 }
 
+func (s *Store) OrderData(id string) string {
+	var raw string
+	_ = s.db.QueryRow("SELECT order_data FROM tasks WHERE id=?", id).Scan(&raw)
+	return raw
+}
+
 func (s *Store) SaveOrder(t model.Task, raw string) error {
 	now := time.Now().UnixMilli()
 	if t.CreatedAt == 0 {

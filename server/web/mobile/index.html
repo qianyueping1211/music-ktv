@@ -471,6 +471,7 @@ async function api(path, opts = {}) {
 
 let favoriteLists = [];
 let favoriteSongId = '';
+let favoriteOnlineItem = null;
 
 async function loadFavorites() {
   favoriteLists = (await api('/api/favorites')).items;
@@ -513,6 +514,22 @@ async function updateFavorite(playlistId, songId, method) {
   await loadFavorites();
 }
 
+async function addOnlineToFavorite(playlistId, item) {
+  await api('/api/online/download', {
+    method: 'POST',
+    body: JSON.stringify({
+      url: item.url,
+      title: item.title,
+      artist: item.uploader || '',
+      source: item.source,
+      auto_queue: false,
+      favorite_playlist_id: Number(playlistId)
+    })
+  });
+  toast('已开始后台下载，入库后自动加入歌单');
+  loadTasks();
+}
+
 async function pickFavorite(songId) {
   try {
     await loadFavorites();
@@ -525,6 +542,22 @@ async function pickFavorite(songId) {
       return;
     }
     favoriteSongId = songId;
+    favoriteOnlineItem = null;
+    byId('favoriteChoice').replaceChildren(...favoriteLists.map(list => new Option(list.name, list.id)));
+    byId('favoritePicker').showModal();
+  } catch (e) { toast(e.message); }
+}
+
+async function pickOnlineFavorite(item) {
+  try {
+    await loadFavorites();
+    if (!favoriteLists.length) {
+      const id = await saveFavoriteName();
+      if (id) await addOnlineToFavorite(id, item);
+      return;
+    }
+    favoriteSongId = '';
+    favoriteOnlineItem = item;
     byId('favoriteChoice').replaceChildren(...favoriteLists.map(list => new Option(list.name, list.id)));
     byId('favoritePicker').showModal();
   } catch (e) { toast(e.message); }
@@ -533,11 +566,16 @@ async function pickFavorite(songId) {
 byId('favoritePickerForm').onsubmit = async event => {
   event.preventDefault();
   const songId = favoriteSongId;
+  const onlineItem = favoriteOnlineItem;
   const playlistId = byId('favoriteChoice').value;
   byId('favoritePicker').close();
   try {
-    await updateFavorite(playlistId, songId, 'PUT');
-    toast('已加入常点歌单');
+    if (onlineItem) {
+      await addOnlineToFavorite(playlistId, onlineItem);
+    } else {
+      await updateFavorite(playlistId, songId, 'PUT');
+      toast('已加入常点歌单');
+    }
   } catch (e) { toast(e.message); }
 };
 
@@ -719,13 +757,16 @@ function renderChoices(el, items) {
         </div>
       </div>
       <div class="actions">
-        ${local ? `<button class="btn-ghost" data-favorite="${esc(s.local_song_id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>` : ''}
+        ${local
+          ? `<button class="btn-ghost" data-favorite="${esc(s.local_song_id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>`
+          : `<button class="btn-ghost" data-fav-online="${i}">加歌单</button>`}
         ${local && s.local_media_type==='audio' && !s.has_stems ? `<button class="btn-ghost" data-split="${i}">拆伴奏</button>` : ''}
         ${local ? orderButton(s.local_song_id) : `<button class="btn-sm" data-pick="${i}" ${pending?'disabled':''}>${pending?'准备中':'点歌'}</button>`}
       </div>
     </div>`;
   }).join('') || '<div class="empty">没有找到匹配的歌曲，试试歌手名或更短的歌名</div>';
   el.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>prepareSong(items[b.dataset.pick],b));
+  el.querySelectorAll('[data-fav-online]').forEach(b=>b.onclick=()=>pickOnlineFavorite(items[b.dataset.favOnline]));
   el.querySelectorAll('[data-split]').forEach(b=>b.onclick=()=>separateSong(items[b.dataset.split].local_song_id));
 }
 
@@ -1085,6 +1126,9 @@ function connectWS() {
         renderRoom();
       } else if (msg.type === 'library_updated') {
         refreshSongs();
+      } else if (msg.type === 'favorites_updated') {
+        loadFavorites().catch(() => {});
+        if (msg.data?.title) toast(`已入库并加入歌单：${msg.data.title}`);
       } else if (msg.type === 'voice_toast') {
         if (msg.data?.message) toast('🎙️ ' + msg.data.message);
       } else if (msg.type === 'task_update') {
