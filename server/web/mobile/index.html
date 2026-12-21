@@ -241,8 +241,8 @@
   .board small {display:block;font-size:11px;color:#fffd;font-weight:500;margin:0 0 9px}
   .board.active {box-shadow:inset 0 0 0 2px #fff}
   .listhead {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 10px;font-size:15px}
-  .artist-links {display:flex;gap:8px;overflow:auto;margin:8px 0}
-  .artist-links button {flex:none}
+  .artist-links {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+  .artist-links button {flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   @media(max-width:380px){.actions {flex-direction:column}.board {font-size:14px;padding:11px}}
   .modal-mask {
     position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.68);
@@ -804,9 +804,10 @@ async function searchAll(term) {
     const data=await api('/api/online/search?source=auto&q='+encodeURIComponent(q));
     if(request!==localRequest)return;
     const items=data.items||[];
-    const artists=[...new Set(items.map(s=>s.uploader).filter(name=>name && name.toLowerCase().includes(q.toLowerCase())))].slice(0,8);
+    const ql = q.toLowerCase();
+    const artists=[...new Set(items.map(s=>s.uploader).filter(name=>name && name.toLowerCase().includes(ql) && name.toLowerCase()!==ql))].slice(0,6);
     const head=byId('resultHead');
-    head.innerHTML='<div class="artist-links">'+artists.map(name=>`<button class="btn-ghost">${esc(name)} ›</button>`).join('')+'</div>'+
+    head.innerHTML=(artists.length ? '<div class="artist-links">'+artists.map(name=>`<button class="btn-ghost">${esc(name)} ›</button>`).join('')+'</div>' : '')+
       `<div class="listhead">歌曲 · ${items.length} 首 <button class="btn-ghost" onclick="setLibSub('charts')">返回榜单</button></div>`;
     head.querySelectorAll('.artist-links button').forEach(b=>b.onclick=()=>searchAll(b.textContent.slice(0,-2)));
     renderChoices(list,items);
