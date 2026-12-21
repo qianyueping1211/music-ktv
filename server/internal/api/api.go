@@ -100,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Tasks & Internal Worker Callback
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
+	mux.HandleFunc("DELETE /api/tasks", s.handleClearFinishedTasks)
+	mux.HandleFunc("DELETE /api/tasks/{id}", s.handleDeleteTask)
 	mux.HandleFunc("POST /api/tasks/{id}/retry", s.handleRetry)
 	mux.HandleFunc("POST /api/tasks/{id}/priority", s.handleTaskPriority)
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", s.handleCancelTask)
@@ -588,6 +590,28 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": tasks})
 }
 
+func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "missing task id")
+		return
+	}
+	if err := s.store.DeleteTask(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleClearFinishedTasks(w http.ResponseWriter, r *http.Request) {
+	deleted, err := s.store.ClearFinishedTasks()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted})
+}
+
 func (s *Server) handleTaskPriority(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Priority *bool `json:"priority"`
@@ -969,16 +993,16 @@ func (s *Server) handleCatalogSingers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"items": singers})
 		return
 	}
-	songs, err := s.store.CatalogSongs()
+	counts, err := s.store.LocalSingerCounts()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var items []catalog.SingerItem
 	if s.catalog != nil {
-		items = s.catalog.BuildLocalSingers(songs)
+		items = s.catalog.BuildLocalSingersFromCounts(counts)
 	} else {
-		items = (&catalog.Service{}).BuildLocalSingers(songs)
+		items = (&catalog.Service{}).BuildLocalSingersFromCounts(counts)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

@@ -663,9 +663,9 @@ function setLibSub(sub) {
   if (local) loadLocalSongs();
   if (panel === 'charts') loadCharts();
   if (panel === 'singers') {
-    singers = [];
     document.getElementById('singerQuery').value = '';
-    loadSingers();
+    if (singers.length > 0) renderSingers();
+    else loadSingers();
   }
 }
 

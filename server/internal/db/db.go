@@ -177,6 +177,24 @@ func (s *Store) SongCount() (int, error) {
 	return total, err
 }
 
+func (s *Store) LocalSingerCounts() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT TRIM(artist), COUNT(*) FROM songs WHERE TRIM(artist) != '' GROUP BY TRIM(artist)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var name string
+		var cnt int
+		if err := rows.Scan(&name, &cnt); err != nil {
+			return nil, err
+		}
+		counts[name] = cnt
+	}
+	return counts, rows.Err()
+}
+
 func (s *Store) ExistingSongIDs() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT id FROM songs`)
 	if err != nil {
@@ -398,6 +416,19 @@ func (s *Store) ListTasks(limit int) ([]model.Task, error) {
 		tasks = append(tasks, t)
 	}
 	return tasks, nil
+}
+
+func (s *Store) DeleteTask(id string) error {
+	_, err := s.db.Exec(`DELETE FROM tasks WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) ClearFinishedTasks() (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM tasks WHERE status IN ('completed', 'failed', 'cancelled')`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (s *Store) GetSettings() (model.Settings, error) {

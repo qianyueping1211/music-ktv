@@ -13,12 +13,15 @@ import (
 )
 
 type Service struct {
-	catalogDB     *sql.DB
-	portraitsDB   *sql.DB
-	portraitMu    sync.RWMutex
-	portraitCache map[string]string
-	langMu        sync.RWMutex
-	langCache     map[string]string
+	catalogDB      *sql.DB
+	portraitsDB    *sql.DB
+	portraitOnce   sync.Once
+	portraitByKey  map[string]string
+	portraitByName map[string]string
+	portraitMu     sync.RWMutex
+	portraitCache  map[string]string
+	langMu         sync.RWMutex
+	langCache      map[string]string
 }
 
 type Status struct {
@@ -106,21 +109,62 @@ func (s *Service) Status() Status {
 	return st
 }
 
+func (s *Service) ensurePortraitsLoaded() {
+	s.portraitOnce.Do(func() {
+		byKey := make(map[string]string)
+		byName := make(map[string]string)
+		if s.portraitsDB != nil {
+			if rows, err := s.portraitsDB.Query(`SELECT name_key, name, image_url FROM singer_portraits WHERE image_url != ''`); err == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var k, n, img string
+					if rows.Scan(&k, &n, &img) == nil && img != "" {
+						u := upgradeAvatarURL(img)
+						if k != "" {
+							if _, exists := byKey[k]; !exists {
+								byKey[k] = u
+							}
+						}
+						if n != "" {
+							if _, exists := byName[n]; !exists {
+								byName[n] = u
+							}
+						}
+					}
+				}
+			}
+		}
+		if s.catalogDB != nil {
+			if rows, err := s.catalogDB.Query(`SELECT TRIM(name), image_url FROM source_singers WHERE image_url != ''`); err == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var n, img string
+					if rows.Scan(&n, &img) == nil && n != "" && img != "" {
+						u := upgradeAvatarURL(img)
+						if _, exists := byName[n]; !exists {
+							byName[n] = u
+						}
+						k := normalizeKey(n)
+						if k != "" {
+							if _, exists := byKey[k]; !exists {
+								byKey[k] = u
+							}
+						}
+					}
+				}
+			}
+		}
+		s.portraitByKey = byKey
+		s.portraitByName = byName
+	})
+}
+
 func (s *Service) LookupPortrait(artist string) string {
 	clean := strings.TrimSpace(artist)
 	if clean == "" {
 		return ""
 	}
-	if s.portraitCache != nil {
-		s.portraitMu.RLock()
-		if cached, ok := s.portraitCache[clean]; ok {
-			s.portraitMu.RUnlock()
-			return cached
-		}
-		s.portraitMu.RUnlock()
-	}
-
-	// Try first artist if multi-artist string like "周杰伦/费玉清"
+	s.ensurePortraitsLoaded()
 	candidates := []string{clean}
 	for _, sep := range []string{"/", "、", ",", "&", " feat. ", " ft. "} {
 		if idx := strings.Index(clean, sep); idx > 0 {
@@ -128,41 +172,15 @@ func (s *Service) LookupPortrait(artist string) string {
 			break
 		}
 	}
-
-	found := ""
-	if s.portraitsDB != nil {
-		for _, c := range candidates {
-			key := normalizeKey(c)
-			var img string
-			err := s.portraitsDB.QueryRow(
-				`SELECT image_url FROM singer_portraits WHERE name_key = ? OR name = ? LIMIT 1`,
-				key, c,
-			).Scan(&img)
-			if err == nil && img != "" {
-				found = upgradeAvatarURL(img)
-				break
-			}
+	for _, c := range candidates {
+		if u := s.portraitByName[c]; u != "" {
+			return u
+		}
+		if u := s.portraitByKey[normalizeKey(c)]; u != "" {
+			return u
 		}
 	}
-	if found == "" && s.catalogDB != nil {
-		for _, c := range candidates {
-			var img string
-			err := s.catalogDB.QueryRow(
-				`SELECT image_url FROM source_singers WHERE TRIM(name) = ? LIMIT 1`,
-				c,
-			).Scan(&img)
-			if err == nil && img != "" {
-				found = img
-				break
-			}
-		}
-	}
-	if s.portraitCache != nil {
-		s.portraitMu.Lock()
-		s.portraitCache[clean] = found
-		s.portraitMu.Unlock()
-	}
-	return found
+	return ""
 }
 
 func (s *Service) LookupLanguage(title, artist string) string {
@@ -217,6 +235,11 @@ func (s *Service) BuildLocalSingers(songs []model.Song) []SingerItem {
 		}
 		counts[a]++
 	}
+	return s.BuildLocalSingersFromCounts(counts)
+}
+
+func (s *Service) BuildLocalSingersFromCounts(counts map[string]int) []SingerItem {
+	s.ensurePortraitsLoaded()
 	out := make([]SingerItem, 0, len(counts))
 	for name, cnt := range counts {
 		out = append(out, SingerItem{
