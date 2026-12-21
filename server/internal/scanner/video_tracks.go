@@ -23,7 +23,10 @@ func (s *Scanner) dualVideo(path, ext string) bool {
 	if err != nil {
 		return false
 	}
-	if v, ok := s.tracks[path]; ok && v.size == st.Size() && v.modified == st.ModTime().UnixNano() {
+	s.tracksMu.Lock()
+	v, ok := s.tracks[path]
+	s.tracksMu.Unlock()
+	if ok && v.size == st.Size() && v.modified == st.ModTime().UnixNano() {
 		return v.dual
 	}
 	f, err := os.Open(path)
@@ -43,10 +46,12 @@ func (s *Scanner) dualVideo(path, ext string) bool {
 		budget := 1024
 		dual = mp4Audio(f, 0, st.Size(), 0, &budget) >= 2
 	}
+	s.tracksMu.Lock()
 	if s.tracks == nil {
 		s.tracks = make(map[string]trackInfo)
 	}
 	s.tracks[path] = trackInfo{st.Size(), st.ModTime().UnixNano(), dual}
+	s.tracksMu.Unlock()
 	return dual
 }
 

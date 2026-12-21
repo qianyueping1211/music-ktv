@@ -14,6 +14,8 @@ type FavoriteSong struct {
 	FilePath  string `json:"file_path"`
 	MediaType string `json:"media_type"`
 	Available bool   `json:"available"`
+	Status    string `json:"status,omitempty"`
+	Progress  int    `json:"progress,omitempty"`
 }
 
 type FavoritePlaylist struct {
@@ -41,7 +43,8 @@ func (s *Store) migrateFavorites() {
 // matching by exact path, then same file name in another folder, then title+artist.
 func (s *Store) RelinkFavorites() error {
 	rows, err := s.db.Query(`SELECT f.id, f.file_path, f.title, f.artist, f.media_type
-		FROM favorite_playlist_songs f LEFT JOIN songs s ON s.id = f.song_id WHERE s.id IS NULL`)
+		FROM favorite_playlist_songs f LEFT JOIN songs s ON s.id = f.song_id
+		WHERE s.id IS NULL AND f.song_id NOT LIKE 'pending:%'`)
 	if err != nil {
 		return err
 	}
@@ -108,9 +111,12 @@ func (s *Store) Favorites() ([]FavoritePlaylist, error) {
 	_ = s.RelinkFavorites()
 	rows, err := s.db.Query(`SELECT p.id, p.name, f.song_id,
 		COALESCE(NULLIF(s.title, ''), f.title, ''), COALESCE(NULLIF(s.artist, ''), f.artist, ''),
-		COALESCE(s.file_path, f.file_path, ''), COALESCE(s.media_type, f.media_type, ''), s.id IS NOT NULL
+		COALESCE(s.file_path, f.file_path, ''), COALESCE(s.media_type, f.media_type, ''), s.id IS NOT NULL,
+		COALESCE(t.status, ''), COALESCE(t.progress, 0)
 		FROM favorite_playlists p LEFT JOIN favorite_playlist_songs f ON f.playlist_id = p.id
-		LEFT JOIN songs s ON s.id = f.song_id ORDER BY p.id, f.id`)
+		LEFT JOIN songs s ON s.id = f.song_id
+		LEFT JOIN tasks t ON f.song_id = 'pending:' || t.id
+		ORDER BY p.id, f.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -119,19 +125,32 @@ func (s *Store) Favorites() ([]FavoritePlaylist, error) {
 	for rows.Next() {
 		var id int64
 		var name string
-		var songID, title, artist, path, mediaType sql.NullString
+		var songID, title, artist, path, mediaType, taskStatus sql.NullString
 		var available bool
-		if err := rows.Scan(&id, &name, &songID, &title, &artist, &path, &mediaType, &available); err != nil {
+		var taskProgress int
+		if err := rows.Scan(&id, &name, &songID, &title, &artist, &path, &mediaType, &available, &taskStatus, &taskProgress); err != nil {
 			return nil, err
 		}
 		if len(items) == 0 || items[len(items)-1].ID != id {
 			items = append(items, FavoritePlaylist{ID: id, Name: name, Songs: []FavoriteSong{}})
 		}
 		if songID.Valid {
+			status := ""
+			progress := 0
+			if strings.HasPrefix(songID.String, "pending:") {
+				switch taskStatus.String {
+				case "queued", "running", "":
+					status = "downloading"
+					progress = taskProgress
+				case "failed", "cancelled":
+					status = taskStatus.String
+				}
+			}
 			i := len(items) - 1
 			items[i].Songs = append(items[i].Songs, FavoriteSong{
 				ID: songID.String, Title: title.String, Artist: artist.String,
 				FilePath: path.String, MediaType: mediaType.String, Available: available,
+				Status: status, Progress: progress,
 			})
 		}
 	}
@@ -167,6 +186,37 @@ func (s *Store) FavoriteExists(id int64) bool {
 	var exists bool
 	_ = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM favorite_playlists WHERE id = ?)", id).Scan(&exists)
 	return exists
+}
+
+func (s *Store) AddPendingFavorite(playlist int64, taskID, title, artist string) error {
+	if !s.FavoriteExists(playlist) {
+		return sql.ErrNoRows
+	}
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO favorite_playlist_songs(playlist_id, song_id, file_path, title, artist, media_type)
+		VALUES (?, ?, '', ?, ?, 'video')`, playlist, "pending:"+taskID, title, artist)
+	return err
+}
+
+func (s *Store) ResolvePendingFavorite(playlist int64, taskID, songID string) error {
+	pendingKey := "pending:" + taskID
+	var filePath, title, artist, mediaType string
+	if err := s.db.QueryRow(`SELECT file_path, title, artist, media_type FROM songs WHERE id = ?`, songID).
+		Scan(&filePath, &title, &artist, &mediaType); err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`UPDATE OR IGNORE favorite_playlist_songs
+		SET song_id = ?, file_path = ?, title = ?, artist = ?, media_type = ?
+		WHERE playlist_id = ? AND song_id = ?`,
+		songID, filePath, title, artist, mediaType, playlist, pendingKey)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	// Either the pending row was removed or the real song was already in the playlist.
+	_, _ = s.db.Exec(`DELETE FROM favorite_playlist_songs WHERE playlist_id = ? AND song_id = ?`, playlist, pendingKey)
+	return s.SetFavoriteSong(playlist, songID, true)
 }
 
 func (s *Store) SetFavoriteSong(playlist int64, song string, add bool) error {

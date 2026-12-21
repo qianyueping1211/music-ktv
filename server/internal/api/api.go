@@ -497,6 +497,11 @@ func (s *Server) startOrder(w http.ResponseWriter, body downloadOrder) {
 		writeErr(w, 500, "无法保存下载任务")
 		return
 	}
+	if body.FavoritePlaylistID > 0 {
+		if err := s.store.AddPendingFavorite(body.FavoritePlaylistID, jobID, body.Title, body.Artist); err == nil {
+			s.room.BroadcastEvent("favorites_updated", map[string]any{"playlist_id": body.FavoritePlaylistID})
+		}
+	}
 	s.room.BroadcastEvent("task_update", task)
 
 	proxy := ""
@@ -726,7 +731,7 @@ func (s *Server) applyWorkerEvent(body workerEvent, expected int64) error {
 					if rawOrder := s.store.OrderData(task.ID); rawOrder != "" {
 						var order downloadOrder
 						if json.Unmarshal([]byte(rawOrder), &order) == nil && order.FavoritePlaylistID > 0 {
-							if err := s.store.SetFavoriteSong(order.FavoritePlaylistID, song.ID, true); err != nil {
+							if err := s.store.ResolvePendingFavorite(order.FavoritePlaylistID, task.ID, song.ID); err != nil {
 								log.Printf("auto-add favorite %d song %s failed: %v", order.FavoritePlaylistID, song.ID, err)
 							} else {
 								s.room.BroadcastEvent("favorites_updated", map[string]any{

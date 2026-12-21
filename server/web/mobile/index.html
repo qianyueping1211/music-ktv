@@ -493,7 +493,12 @@ async function loadFavorites() {
         <div class="song-card">
           <div class="meta">
             <div class="title">${esc(song.title || '歌曲已不在本地曲库')}</div>
-            <div class="sub">${esc(song.artist || '')}</div>
+            <div class="sub">
+              <span>${esc(song.artist || '')}</span>
+              ${song.status === 'downloading' ? `<span class="badge mv">下载中${song.progress ? ' ' + song.progress + '%' : ''}</span>` : ''}
+              ${song.status === 'failed' ? `<span class="badge" style="color:#ff9f9f;">下载失败</span>` : ''}
+              ${song.status === 'cancelled' ? `<span class="badge">已取消</span>` : ''}
+            </div>
             ${song.file_path ? `<div class="sub" style="font-size:11px;opacity:.6;word-break:break-all;">${esc(song.file_path.replace(/^\/data\/ktv\//, 'KTV/').replace(/^\/data\/music\//, '音乐/').replace(/^\/data\/downloads\//, '下载/'))}</div>` : ''}
           </div>
           <div class="actions">
@@ -1160,6 +1165,7 @@ function connectWS() {
         if (t.status==='failed' || t.status==='cancelled' || (t.status==='completed' && t.type==='separate'))refreshSongs();
         if (t.status === 'completed') toast(`完成：${t.title || t.type}`);
         else if (t.status === 'failed') toast(`失败：${t.title || t.type}`);
+        if (document.getElementById('view-favorites').classList.contains('active')) loadFavorites().catch(() => {});
         renderTasks();
       }
     } catch {}

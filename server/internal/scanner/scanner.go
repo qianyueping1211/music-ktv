@@ -40,6 +40,7 @@ var videoExts = map[string]bool{
 }
 
 type Scanner struct {
+	tracksMu     sync.Mutex
 	tracks       map[string]trackInfo
 	store        *db.Store
 	catalog      *catalog.Service
@@ -194,8 +195,6 @@ func (s *Scanner) IndexFile(filePath string) (*model.Song, error) {
 	_ = os.MkdirAll(filepath.Join(s.cacheDir, "lyrics"), 0o755)
 	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
 
-	s.scanLock.Lock()
-	defer s.scanLock.Unlock()
 	song := s.buildSong(clean, ext, mediaType, defaultSource)
 	if err := s.store.UpsertSong(song); err != nil {
 		return nil, err
@@ -213,9 +212,8 @@ func isSubPath(root, target string) bool {
 }
 
 // A scan already in progress may have passed the download directory.
+// Do not block on scanLock so newly downloaded songs finish indexing immediately even during a full NAS scan.
 func (s *Scanner) ScanAfterDownload() (int, error) {
-	s.scanLock.Lock()
-	defer s.scanLock.Unlock()
 	if s.downloadsDir == "" {
 		return 0, nil
 	}

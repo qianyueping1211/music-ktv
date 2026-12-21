@@ -141,6 +141,15 @@ func TestOnlineDownloadAutoAddsToFavorite(t *testing.T) {
 		`{"source":"bilibili","url":"https://www.bilibili.com/video/BV1xx","title":"晴天","artist":"周杰伦","auto_queue":false,"favorite_playlist_id":1}`, 202)
 
 	job := <-jobs
+	// Immediately visible in playlist with "downloading" status before download finishes
+	pendingItems, err := store.Favorites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pendingItems) != 1 || len(pendingItems[0].Songs) != 1 ||
+		pendingItems[0].Songs[0].Title != "晴天" || pendingItems[0].Songs[0].Status != "downloading" || pendingItems[0].Songs[0].Available {
+		t.Fatalf("expected pending downloading favorite song, got: %+v", pendingItems)
+	}
 	artistDir := filepath.Join(ktvDir, "周杰伦")
 	if err := os.MkdirAll(artistDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -164,8 +173,8 @@ func TestOnlineDownloadAutoAddsToFavorite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(items) == 1 && len(items[0].Songs) == 1 {
-			if items[0].Songs[0].FilePath != savedPath || !items[0].Songs[0].Available {
+		if len(items) == 1 && len(items[0].Songs) == 1 && items[0].Songs[0].Available {
+			if items[0].Songs[0].FilePath != savedPath || items[0].Songs[0].Status != "" {
 				t.Fatalf("unexpected favorite song: %+v", items[0].Songs[0])
 			}
 			// Must NOT auto-queue into TV playback when auto_queue is false
@@ -177,5 +186,5 @@ func TestOnlineDownloadAutoAddsToFavorite(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("downloaded song was not added to favorite playlist")
+	t.Fatal("downloaded song was not resolved in favorite playlist")
 }
