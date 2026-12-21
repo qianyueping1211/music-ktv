@@ -75,13 +75,13 @@ func localResult(s model.Song) model.OnlineResult {
 	return model.OnlineResult{ID: s.ID, Title: s.Title, Uploader: s.Artist, Source: "local", LocalSongID: s.ID, LocalMediaType: s.MediaType, DualTrackMV: s.DualTrackMV, HasStems: s.HasStems}
 }
 
-func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request, q string) {
-	local, _, err := s.store.ListSongs(q, "", 200, 0)
+func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request, q, artist string) {
+	local, _, err := s.store.ListSongsBy(q, artist, "", 200, 0)
 	if err != nil {
 		writeErr(w, 500, "本地曲库查询失败")
 		return
 	}
-	catalogItems, catErr := s.catalog.Igeba(q, false)
+	catalogItems, catErr := s.catalog.IgebaFiltered(q, artist, false)
 	var library []model.Song
 	if len(catalogItems) > 0 {
 		library, err = s.store.CatalogSongs()
@@ -97,6 +97,7 @@ func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request, q string)
 		note = "i歌霸曲库暂不可用"
 	}
 	if !mv && s.worker != nil {
+		combined := strings.TrimSpace(artist + " " + q)
 		cfg, _ := s.store.GetSettings()
 		for _, source := range []string{"bilibili", "youtube"} {
 			if r.Context().Err() != nil {
@@ -110,7 +111,7 @@ func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request, q string)
 					break
 				}
 			}
-			results, e := s.worker.Search(q, source, 12, proxy)
+			results, e := s.worker.Search(combined, source, 12, proxy)
 			if e != nil {
 				note = "外部搜索暂不可用"
 				continue

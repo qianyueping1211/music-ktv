@@ -231,6 +231,10 @@
   .empty { text-align: center; color: var(--muted); padding: 48px 16px; font-size: 14px; }
   [hidden] {display:none !important}
   .search-wrap input {min-width:0}
+  .search-wrap.dual-search {gap:6px}
+  #artistSearch {flex:0.75}
+  #localSearch {flex:1.25}
+  .search-sep {width:1px;height:20px;background:var(--border);flex:none}
   .actions {flex-wrap:wrap;max-width:42%;justify-content:flex-end}
   .btn-sm:disabled {background:#44444f;color:#dedee8;cursor:default;opacity:1}
   .shelf {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
@@ -279,8 +283,10 @@
 
 <main>
   <section id="view-library" class="view active">
-    <form class="search-wrap" id="lookup">
-      <input id="localSearch" type="search" autocomplete="off" placeholder="搜歌曲、歌手或拼音首字母" aria-label="搜歌曲或歌手" />
+    <form class="search-wrap dual-search" id="lookup">
+      <input id="artistSearch" type="search" autocomplete="off" placeholder="歌手" aria-label="歌手" />
+      <span class="search-sep"></span>
+      <input id="localSearch" type="search" autocomplete="off" placeholder="歌曲名或拼音" aria-label="歌曲名" />
       <button class="btn-sm" type="submit">搜索</button>
     </form>
     <div class="segmented cols3">
@@ -636,7 +642,10 @@ function setLibSub(sub) {
   ++chartRequest;
   category = sub;
   const local = sub === 'audio' || sub === 'video';
-  if (sub !== 'search') byId('localSearch').value = '';
+  if (sub !== 'search') {
+    byId('localSearch').value = '';
+    byId('artistSearch').value = '';
+  }
   document.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('active', b.dataset.cat === (local ? 'local' : sub)));
   byId('types').hidden = !local;
   byId('resultHead').textContent = '';
@@ -681,7 +690,7 @@ function renderSingers(limit = 60) {
       </button>`).join('') || '暂无匹配歌手';
   el.querySelectorAll('[data-singer]').forEach(b => b.onclick = () => {
     const s = items[b.dataset.singer];
-    searchAll(s.name);
+    searchAll('', s.name);
   });
   if (items.length > limit) {
     const more = document.createElement('button');
@@ -791,33 +800,41 @@ async function prepareSong(item,button) {
   }
 }
 
-async function searchAll(term) {
-  const q=term.trim();
-  if (!q) return setLibSub('charts');
-  byId('localSearch').value=q;
-  byId('lookup').dataset.submitted=q;
+async function searchAll(songTerm = '', artistTerm = '') {
+  const q = (songTerm || '').trim();
+  const a = (artistTerm || '').trim();
+  if (!q && !a) return setLibSub('charts');
+  byId('localSearch').value = q;
+  byId('artistSearch').value = a;
+  byId('lookup').dataset.submitted = a + '\0' + q;
   setLibSub('search');
-  byId('moreLocal').hidden=true;
-  const request=++localRequest;
-  const list=byId('localList');
-  list.innerHTML='<div class="empty">正在匹配歌曲…</div>';
+  byId('moreLocal').hidden = true;
+  const request = ++localRequest;
+  const list = byId('localList');
+  list.innerHTML = '<div class="empty">正在匹配歌曲…</div>';
   try {
-    const data=await api('/api/online/search?source=auto&q='+encodeURIComponent(q));
-    if(request!==localRequest)return;
-    const items=data.items||[];
-    const ql = q.toLowerCase();
-    const artists=[...new Set(items.map(s=>s.uploader).filter(name=>name && name.toLowerCase().includes(ql) && name.toLowerCase()!==ql))].slice(0,6);
-    const head=byId('resultHead');
-    head.innerHTML=(artists.length ? '<div class="artist-links">'+artists.map(name=>`<button class="btn-ghost">${esc(name)} ›</button>`).join('')+'</div>' : '')+
-      `<div class="listhead">歌曲 · ${items.length} 首 <button class="btn-ghost" onclick="setLibSub('charts')">返回榜单</button></div>`;
-    head.querySelectorAll('.artist-links button').forEach(b=>b.onclick=()=>searchAll(b.textContent.slice(0,-2)));
-    renderChoices(list,items);
-    if(data.notice)toast(data.notice);
-  } catch(e) { if(request===localRequest)list.textContent=e.message; }
+    const params = new URLSearchParams({ source: 'auto' });
+    if (q) params.set('q', q);
+    if (a) params.set('artist', a);
+    const data = await api('/api/online/search?' + params.toString());
+    if (request !== localRequest) return;
+    const items = data.items || [];
+    const matchKey = (a || q).toLowerCase();
+    const artists = [...new Set(items.map(s => s.uploader).filter(name => name && name.toLowerCase().includes(matchKey) && name.toLowerCase() !== matchKey))].slice(0, 6);
+    const head = byId('resultHead');
+    head.innerHTML = (artists.length ? '<div class="artist-links">' + artists.map(name => `<button class="btn-ghost">${esc(name)} ›</button>`).join('') + '</div>' : '') +
+      `<div class="listhead">歌曲 · ${items.length} 首${a ? `（歌手：${esc(a)}）` : ''} <button class="btn-ghost" onclick="setLibSub('charts')">返回榜单</button></div>`;
+    head.querySelectorAll('.artist-links button').forEach(b => b.onclick = () => searchAll(q, b.textContent.slice(0, -2)));
+    renderChoices(list, items);
+    if (data.notice) toast(data.notice);
+  } catch (e) { if (request === localRequest) list.textContent = e.message; }
 }
 
-function refreshSongs(){
-  if(category==='search' && byId('lookup').dataset.submitted===byId('localSearch').value)searchAll(byId('localSearch').value);
+function refreshSongs() {
+  const curKey = byId('artistSearch').value.trim() + '\0' + byId('localSearch').value.trim();
+  if (category === 'search' && byId('lookup').dataset.submitted === curKey) {
+    searchAll(byId('localSearch').value, byId('artistSearch').value);
+  }
   else if(category==='audio'||category==='video')loadLocalSongs();
   else if(category==='charts' && charts.length)openChart(selectedChart);
 }
@@ -1159,14 +1176,19 @@ function fmtDur(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-byId('lookup').addEventListener('submit',e=>{
+byId('lookup').addEventListener('submit', e => {
   e.preventDefault();
+  byId('artistSearch').blur();
   byId('localSearch').blur();
-  searchAll(byId('localSearch').value);
+  searchAll(byId('localSearch').value, byId('artistSearch').value);
 });
-byId('localSearch').addEventListener('input',e=>{
-  if(!e.target.value.trim() && category==='search')setLibSub('charts');
-});
+function onSearchInput() {
+  if (!byId('localSearch').value.trim() && !byId('artistSearch').value.trim() && category === 'search') {
+    setLibSub('charts');
+  }
+}
+byId('localSearch').addEventListener('input', onSearchInput);
+byId('artistSearch').addEventListener('input', onSearchInput);
 
 // ---- SenseVoice 16kHz Mono WAV Recorder ----
 let voiceCtx = null, voiceStream = null, voiceProc = null, voiceChunks = [], voiceTimer = null, isRec = false;

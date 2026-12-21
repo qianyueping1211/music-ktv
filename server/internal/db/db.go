@@ -255,6 +255,10 @@ func (s *Store) CatalogSongs() ([]model.Song, error) {
 }
 
 func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.Song, int, error) {
+	return s.ListSongsBy(query, "", mediaType, limit, offset)
+}
+
+func (s *Store) ListSongsBy(query, artist, mediaType string, limit, offset int) ([]model.Song, int, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
@@ -265,11 +269,26 @@ func (s *Store) ListSongs(query, mediaType string, limit, offset int) ([]model.S
 	var where []string
 	var args []any
 
+	a := strings.TrimSpace(strings.ToLower(artist))
+	if a != "" {
+		likeA := "%" + a + "%"
+		where = append(where, `LOWER(artist) LIKE ?`)
+		args = append(args, likeA)
+	}
+
 	q := strings.TrimSpace(strings.ToLower(query))
 	if q != "" {
-		like := "%" + q + "%"
-		where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ? OR LOWER(language) LIKE ? OR LOWER(artist || ' ' || title) LIKE ? OR LOWER(title || ' ' || artist) LIKE ?)`)
-		args = append(args, like, like, like, like, like, like, like, like)
+		if a != "" {
+			like := "%" + q + "%"
+			where = append(where, `(LOWER(title) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ?)`)
+			args = append(args, like, like, like, like)
+		} else {
+			for _, tok := range strings.Fields(q) {
+				like := "%" + tok + "%"
+				where = append(where, `(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(album) LIKE ? OR LOWER(pinyin) LIKE ? OR LOWER(initials) LIKE ? OR LOWER(language) LIKE ? OR LOWER(artist || ' ' || title) LIKE ? OR LOWER(title || ' ' || artist) LIKE ?)`)
+				args = append(args, like, like, like, like, like, like, like, like)
+			}
+		}
 	}
 	if mediaType == "audio" || mediaType == "video" {
 		where = append(where, `media_type = ?`)

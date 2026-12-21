@@ -355,17 +355,18 @@ func (s *Server) handleRoomControl(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
+	artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+	if q == "" && artist == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []model.OnlineResult{}})
 		return
 	}
 	source := r.URL.Query().Get("source")
 	if source == "auto" {
-		s.unifiedSearch(w, r, q)
+		s.unifiedSearch(w, r, q, artist)
 		return
 	}
 	if source == "igeba" {
-		items, err := s.catalog.Igeba(q, false)
+		items, err := s.catalog.IgebaFiltered(q, artist, false)
 		if err != nil {
 			writeErr(w, 503, err.Error())
 			return
@@ -385,7 +386,8 @@ func (s *Server) handleOnlineSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, err := s.worker.Search(q, source, 12, proxy)
+	combined := strings.TrimSpace(strings.TrimSpace(artist) + " " + strings.TrimSpace(q))
+	items, err := s.worker.Search(combined, source, 12, proxy)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
