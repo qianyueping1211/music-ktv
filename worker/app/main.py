@@ -122,6 +122,26 @@ def strip_html_tags(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s or "").strip()
 
 
+KTV_BOOST_RE = re.compile(r"(ktv|伴奏|伴唱|消音|卡拉ok|karaoke|\bmv\b|纯享|原版|歌词)", re.IGNORECASE)
+
+
+def filter_and_rank_search_items(items: List[Dict[str, Any]], query: str, limit: int) -> List[Dict[str, Any]]:
+    tokens = [t for t in re.split(r"\s+", (query or "").strip().lower()) if t]
+    if not tokens:
+        return items[:limit]
+
+    def haystack(it: Dict[str, Any]) -> str:
+        return f"{it.get('title', '')} {it.get('uploader', '')}".lower()
+
+    matched = [it for it in items if all(tok in haystack(it) for tok in tokens)]
+    if not matched and len(tokens) > 1:
+        sig = [t for t in tokens if len(t) >= 2] or tokens
+        matched = [it for it in items if any(tok in haystack(it) for tok in sig)]
+
+    matched.sort(key=lambda it: 0 if KTV_BOOST_RE.search(str(it.get("title") or "")) else 1)
+    return matched[:limit]
+
+
 def search_bilibili_api(query: str, limit: int = 12) -> List[Dict[str, Any]]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -134,9 +154,9 @@ def search_bilibili_api(query: str, limit: int = 12) -> List[Dict[str, Any]]:
             "https://api.bilibili.com/x/web-interface/search/type",
             params={
                 "search_type": "video",
-                "keyword": f"{query} KTV",
+                "keyword": query.strip(),
                 "page": 1,
-                "page_size": min(limit, 20),
+                "page_size": 20,
             },
         )
         resp.raise_for_status()
@@ -145,7 +165,7 @@ def search_bilibili_api(query: str, limit: int = 12) -> List[Dict[str, Any]]:
             raise RuntimeError(f"bilibili api error: {payload.get('message')}")
         results = (payload.get("data") or {}).get("result") or []
         items: List[Dict[str, Any]] = []
-        for r in results[:limit]:
+        for r in results:
             bvid = str(r.get("bvid") or "")
             if not bvid:
                 continue
@@ -163,7 +183,7 @@ def search_bilibili_api(query: str, limit: int = 12) -> List[Dict[str, Any]]:
                     "source": "bilibili",
                 }
             )
-        return items
+        return filter_and_rank_search_items(items, query, limit)
 
 
 def normalize_search_entries(entries: List[Dict[str, Any]], source: str) -> List[Dict[str, Any]]:
@@ -718,10 +738,10 @@ def search(
         except Exception:
             pass
         # Fallback to yt-dlp without --flat-playlist so titles/thumbnails populate
-        query_str = f"bilisearch{min(limit, 8)}:{q} KTV"
+        query_str = f"bilisearch{min(limit, 8)}:{q.strip()}"
         cmd = ["yt-dlp", "--dump-single-json", "--no-warnings", "--skip-download", query_str]
     else:
-        query_str = f"ytsearch{limit}:{q} KTV"
+        query_str = f"ytsearch{limit}:{q.strip()}"
         cmd = ["yt-dlp", "--dump-single-json", "--flat-playlist", "--no-warnings", query_str]
 
     if proxy:
@@ -731,7 +751,7 @@ def search(
         raise HTTPException(status_code=502, detail=res.stderr[-300:] or "yt-dlp search failed")
     data = json.loads(res.stdout or "{}")
     entries = data.get("entries") or []
-    return {"items": normalize_search_entries(entries, source)}
+    return {"items": filter_and_rank_search_items(normalize_search_entries(entries, source), q, limit)}
 
 
 @app.post("/jobs/download")
