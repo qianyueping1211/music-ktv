@@ -1,5 +1,6 @@
 import unittest
 from app.main import (
+    filter_and_rank_search_items,
     normalize_search_entries,
     parse_bili_duration,
     parse_ytdlp_progress,
@@ -43,6 +44,16 @@ class WorkerHelpersTest(unittest.TestCase):
         yt = normalize_search_entries(raw, "youtube")
         self.assertEqual(yt[0]["url"], "https://www.youtube.com/watch?v=abc123")
         self.assertEqual(yt[0]["source"], "youtube")
+
+    def test_filter_and_rank_search_items(self):
+        items = [
+            {"id": "1", "title": "在KTV唱《境界的彼方》", "uploader": "红茶战士"},
+            {"id": "2", "title": "星河九歌童声《倾听风雨》合唱版", "uploader": "音乐馆"},
+            {"id": "3", "title": "倾听风雨 KTV 伴奏版", "uploader": "KTV官方"},
+            {"id": "4", "title": "第一次去KTV vs 第N次去KTV", "uploader": "_1kuyo"},
+        ]
+        res = filter_and_rank_search_items(items, "倾听风雨", 12)
+        self.assertEqual([x["id"] for x in res], ["3", "2"])
 
 
 if __name__ == "__main__":
