@@ -188,6 +188,26 @@ func (s *Store) FavoriteExists(id int64) bool {
 	return exists
 }
 
+func (s *Store) ReplaceFavoriteSong(oldSongID, newSongID string) error {
+	if oldSongID == "" || newSongID == "" || oldSongID == newSongID {
+		return nil
+	}
+	var filePath, title, artist, mediaType string
+	if err := s.db.QueryRow(`SELECT file_path, title, artist, media_type FROM songs WHERE id = ?`, newSongID).
+		Scan(&filePath, &title, &artist, &mediaType); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`UPDATE OR IGNORE favorite_playlist_songs
+		SET song_id = ?, file_path = ?, title = ?, artist = ?, media_type = ?
+		WHERE song_id = ?`,
+		newSongID, filePath, title, artist, mediaType, oldSongID); err != nil {
+		return err
+	}
+	// Drop any leftover duplicate row if the playlist already contained newSongID.
+	_, err := s.db.Exec(`DELETE FROM favorite_playlist_songs WHERE song_id = ?`, oldSongID)
+	return err
+}
+
 func (s *Store) AddPendingFavorite(playlist int64, taskID, title, artist string) error {
 	if !s.FavoriteExists(playlist) {
 		return sql.ErrNoRows

@@ -111,6 +111,9 @@ func (s *Scanner) ArchiveToKTV(song *model.Song, artistOverride, titleOverride s
 		return nil, fmt.Errorf("文件已转存但入库失败: %w", err)
 	}
 	if newSong.ID != song.ID {
+		if err := s.store.ReplaceFavoriteSong(song.ID, newSong.ID); err != nil {
+			log.Printf("[archive] replace favorite song failed: %v", err)
+		}
 		_ = s.store.DeleteSong(song.ID)
 	}
 	if err := s.store.RelinkFavorites(); err != nil {
