@@ -436,6 +436,11 @@ func (s *Store) ClearFinishedTasks() (int64, error) {
 	return res.RowsAffected()
 }
 
+func (s *Store) MarkTaskArchived(oldSongID, newSongID string) error {
+	_, err := s.db.Exec(`UPDATE tasks SET song_id = ?, message = '已转存到 KTV' WHERE song_id = ?`, newSongID, oldSongID)
+	return err
+}
+
 func (s *Store) GetSettings() (model.Settings, error) {
 	def := model.Settings{
 		ServerName:   "Music KTV",

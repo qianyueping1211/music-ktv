@@ -461,8 +461,7 @@ def process_download_job(req: DownloadJobRequest) -> None:
 
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     base_name = sanitize_filename(f"{req.artist} - {req.title}" if req.artist else req.title)
-    tag = f"[{req.source}]"
-    out_tpl = str(DOWNLOADS_DIR / f"{base_name} {tag}.%(ext)s")
+    out_tpl = str(DOWNLOADS_DIR / f"{base_name}.%(ext)s")
 
     post_callback(
         {
@@ -528,7 +527,7 @@ def process_download_job(req: DownloadJobRequest) -> None:
             active_procs.pop(req.job_id, None)
 
         if is_cancelled(req.job_id):
-            for f in DOWNLOADS_DIR.glob(f"{base_name} {tag}.*"):
+            for f in DOWNLOADS_DIR.glob(f"{base_name}.*"):
                 f.unlink(missing_ok=True)
             post_callback(
                 {
@@ -546,10 +545,14 @@ def process_download_job(req: DownloadJobRequest) -> None:
         if rc != 0:
             raise RuntimeError(" | ".join(tail_lines[-4:]) or "yt-dlp failed")
 
-        expected = DOWNLOADS_DIR / f"{base_name} {tag}.mp4"
+        expected = DOWNLOADS_DIR / f"{base_name}.mp4"
         downloaded = expected
         if not downloaded.exists():
-            matches = sorted(DOWNLOADS_DIR.glob(f"{base_name} {tag}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+            matches = sorted(
+                (p for p in DOWNLOADS_DIR.glob(f"{base_name}.*") if p.suffix.lower() not in {".part", ".ytdl", ".temp"}),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
             if not matches:
                 raise RuntimeError("downloaded file not found")
             downloaded = matches[0]

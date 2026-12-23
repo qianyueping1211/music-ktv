@@ -149,7 +149,7 @@ async function refresh() {
       const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
       const active = t.status === 'queued' || t.status === 'running';
       const failed = t.status === 'failed';
-      const canArchive = t.type === 'download' && t.status === 'completed' && t.song_id && t.source !== 'igeba';
+      const canArchive = t.type === 'download' && t.status === 'completed' && t.song_id && t.source !== 'igeba' && t.message !== '已转存到 KTV';
       return `
       <div class="task">
         <div class="task-main">

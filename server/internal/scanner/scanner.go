@@ -476,13 +476,10 @@ func ParseFilename(base string) (title, artist string) {
 	return cleaned, ""
 }
 
+var providerTagRe = regexp.MustCompile(`(?i)\s*\[(igeba|dual|bilibili|youtube)\]\s*`)
+
 func cleanDisplayTitle(s string) string {
-	replacer := strings.NewReplacer(
-		"[igeba]", "", "[dual]", "", "[DUAL]", "",
-		"[bilibili]", "", "[BILIBILI]", "",
-		"[youtube]", "", "[YOUTUBE]", "",
-	)
-	return strings.TrimSpace(replacer.Replace(s))
+	return strings.TrimSpace(providerTagRe.ReplaceAllString(s, " "))
 }
 
 func BuildPinyin(text string) (full string, initials string) {
