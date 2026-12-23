@@ -77,8 +77,11 @@ func (s *Scanner) ScanAll() (int, error) {
 	return s.scanLocked()
 }
 
-// ScanIncremental indexes only files whose path-derived ID is not yet in the database.
-// It never deletes existing rows, so a temporary mount issue cannot wipe the library.
+// ScanIncremental indexes newly added files and safely removes records for files
+// deleted from disk without re-reading metadata of unchanged files.
+// Safety guard: if a mounted root directory that previously held >=10 songs suddenly
+// appears missing or completely empty (e.g. NAS mount drop or config typo), its songs
+// are NOT wiped.
 func (s *Scanner) ScanIncremental() (int, error) {
 	if !s.scanLock.TryLock() {
 		return 0, nil
@@ -93,7 +96,7 @@ func (s *Scanner) ScanIncremental() (int, error) {
 		s.mu.Unlock()
 	}()
 
-	existing, err := s.store.ExistingSongIDs()
+	existing, err := s.store.ExistingSongPaths()
 	if err != nil {
 		return 0, err
 	}
@@ -103,6 +106,7 @@ func (s *Scanner) ScanIncremental() (int, error) {
 	_ = os.MkdirAll(filepath.Join(s.cacheDir, "stems"), 0o755)
 
 	added := 0
+	seen := make(map[string]bool, len(existing))
 	dirs := []struct {
 		path   string
 		source string
@@ -112,13 +116,17 @@ func (s *Scanner) ScanIncremental() (int, error) {
 		{s.downloadsDir, "online"},
 	}
 
+	rootOK := make(map[string]bool, len(dirs))
+	rootSeen := make(map[string]int, len(dirs))
+
 	for _, d := range dirs {
 		if d.path == "" {
 			continue
 		}
-		if _, err := os.Stat(d.path); os.IsNotExist(err) {
+		if _, err := os.Stat(d.path); err != nil {
 			continue
 		}
+		rootOK[d.path] = true
 		err := filepath.WalkDir(d.path, func(p string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() {
 				return nil
@@ -132,7 +140,10 @@ func (s *Scanner) ScanIncremental() (int, error) {
 			} else {
 				return nil
 			}
-			if existing[SongIDFromPath(p)] {
+			id := SongIDFromPath(p)
+			seen[id] = true
+			rootSeen[d.path]++
+			if _, ok := existing[id]; ok {
 				return nil
 			}
 			song := s.buildSong(p, ext, mediaType, d.source)
@@ -140,7 +151,7 @@ func (s *Scanner) ScanIncremental() (int, error) {
 				log.Printf("[scanner] incremental upsert %s failed: %v", p, err)
 				return nil
 			}
-			existing[song.ID] = true
+			existing[song.ID] = p
 			added++
 			return nil
 		})
@@ -149,12 +160,48 @@ func (s *Scanner) ScanIncremental() (int, error) {
 		}
 	}
 
-	if added > 0 {
+	// Count how many existing DB records belong to each root so we can guard against accidental unmount.
+	rootExisting := make(map[string]int, len(dirs))
+	for _, p := range existing {
+		for _, d := range dirs {
+			if d.path != "" && isSubPath(d.path, p) {
+				rootExisting[d.path]++
+				break
+			}
+		}
+	}
+
+	removed := 0
+	for id, p := range existing {
+		if seen[id] {
+			continue
+		}
+		// Find owning root and verify it is mounted and not unexpectedly empty.
+		canDelete := false
+		for _, d := range dirs {
+			if d.path != "" && isSubPath(d.path, p) {
+				if rootOK[d.path] && !(rootExisting[d.path] >= 10 && rootSeen[d.path] == 0) {
+					canDelete = true
+				}
+				break
+			}
+		}
+		if !canDelete {
+			continue
+		}
+		if err := s.store.DeleteSong(id); err != nil {
+			log.Printf("[scanner] incremental delete %s failed: %v", id, err)
+			continue
+		}
+		removed++
+	}
+
+	if added > 0 || removed > 0 {
 		if err := s.store.RelinkFavorites(); err != nil {
 			log.Printf("[scanner] relink favorites failed: %v", err)
 		}
 	}
-	log.Printf("[scanner] incremental scan finished: %d new songs added", added)
+	log.Printf("[scanner] incremental scan finished: +%d added, -%d removed", added, removed)
 	return added, nil
 }
 

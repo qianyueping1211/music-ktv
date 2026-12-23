@@ -81,11 +81,11 @@
   <div class="panel">
     <h2>曲库与 AI 伴奏</h2>
     <div class="row">
-      <button onclick="scanNow('incremental')">增量扫描新增歌曲（推荐）</button>
-      <button class="secondary" onclick="scanNow('full')">全量扫描（重建并清理缺失）</button>
+      <button onclick="scanNow('incremental')">增量同步（新增 + 清理已删，推荐）</button>
+      <button class="secondary" onclick="scanNow('full')">全量重建扫描</button>
       <button class="secondary" onclick="separateAll()">批量为未分离 MP3 拆伴奏</button>
     </div>
-    <p style="color:var(--muted);font-size:12px;margin:10px 0 0;">服务重启默认直接读取数据库，不再自动全量扫描；新放歌曲点「增量扫描」，删除或批量整理目录后点「全量扫描」。</p>
+    <p style="color:var(--muted);font-size:12px;margin:10px 0 0;">服务重启默认直接读取数据库；平时新增、移动或删除歌曲点「增量同步」即可秒级更新（自带掉盘防误清保护），仅需重刷全部元数据时再点「全量重建扫描」。</p>
   </div>
 
   <div class="panel">
@@ -219,7 +219,7 @@ async function scanNow(mode = 'incremental') {
   if (r.scanning) {
     alert('当前已有扫描任务正在运行，请稍候刷新');
   } else {
-    alert(mode === 'full' ? '已开始后台全量扫描' : '已开始后台增量扫描（仅入库新增歌曲）');
+    alert(mode === 'full' ? '已开始后台全量重建扫描' : '已开始后台增量同步（新增入库 + 清理已删除文件）');
   }
   setTimeout(refresh, 1500);
 }

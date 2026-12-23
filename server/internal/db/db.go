@@ -195,6 +195,23 @@ func (s *Store) LocalSingerCounts() (map[string]int, error) {
 	return counts, rows.Err()
 }
 
+func (s *Store) ExistingSongPaths() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT id, file_path FROM songs`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	paths := make(map[string]string)
+	for rows.Next() {
+		var id, p string
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		paths[id] = p
+	}
+	return paths, rows.Err()
+}
+
 func (s *Store) ExistingSongIDs() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT id FROM songs`)
 	if err != nil {

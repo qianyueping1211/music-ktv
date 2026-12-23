@@ -92,7 +92,7 @@ func TestScanIncremental(t *testing.T) {
 	if added, err := sc.ScanIncremental(); err != nil || added != 0 {
 		t.Fatalf("second incremental: added=%d err=%v", added, err)
 	}
-	// Removing first and adding second: incremental adds second and does NOT delete first
+	// Removing first and adding second: incremental adds second and cleans up deleted first
 	if err := os.Remove(first); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +103,8 @@ func TestScanIncremental(t *testing.T) {
 	if added, err := sc.ScanIncremental(); err != nil || added != 1 {
 		t.Fatalf("third incremental: added=%d err=%v", added, err)
 	}
-	if total, err := store.SongCount(); err != nil || total != 2 {
-		t.Fatalf("expected 2 songs kept after incremental scan, got %d (err=%v)", total, err)
+	if total, err := store.SongCount(); err != nil || total != 1 {
+		t.Fatalf("expected 1 song after incremental add+delete, got %d (err=%v)", total, err)
 	}
 }
 
