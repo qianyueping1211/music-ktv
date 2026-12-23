@@ -421,6 +421,19 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
+<div id="versionModal" class="modal-mask" onclick="if(event.target===this)closeVersionModal()">
+  <div class="modal-sheet">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <div>
+        <div id="versionModalTitle" style="font-size:17px;font-weight:700;">选择播放版本</div>
+        <div id="versionModalSub" style="font-size:12px;color:var(--muted);margin-top:2px;"></div>
+      </div>
+      <button class="btn-ghost" onclick="closeVersionModal()">关闭</button>
+    </div>
+    <div id="versionModalList" class="song-list"></div>
+  </div>
+</div>
+
 <div id="lyricModal" class="modal-mask" onclick="if(event.target===this)closeLyricModal()">
   <div class="modal-sheet">
     <div class="modal-head">
@@ -778,28 +791,104 @@ async function openChart(i) {
   } catch(e) { if(request===chartRequest) list.textContent=e.message; }
 }
 
+function fmtFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+function closeVersionModal() {
+  byId('versionModal').classList.remove('show');
+}
+
+function openVersionModal(item, triggerBtn) {
+  const opts = item.local_options || [];
+  byId('versionModalTitle').textContent = item.title || '选择播放版本';
+  byId('versionModalSub').textContent = (item.uploader || '未知歌手') + ' · 共找到 ' + (opts.length + (item.url ? 1 : 0)) + ' 个版本';
+  const list = byId('versionModalList');
+  let mvIdx = 0, auIdx = 0;
+  const rows = opts.map((o, idx) => {
+    const isMv = o.media_type === 'video';
+    const tag = isMv ? `本地 MV ${++mvIdx}` : `本地音频 ${++auIdx}`;
+    const sizeStr = fmtFileSize(o.file_size);
+    const displayName = o.file_name || o.title;
+    return `<div class="song-card">
+      <div class="meta">
+        <div class="title">${esc(tag)}：${esc(displayName)}</div>
+        <div class="sub">
+          <span class="badge ${isMv ? 'mv' : ''}">${esc(tag)}</span>
+          ${sizeStr ? `<span>${esc(sizeStr)}</span>` : ''}
+          ${o.dual_track_mv ? '<span class="badge ai">双音轨</span>' : o.has_stems ? '<span class="badge ai">伴奏就绪</span>' : ''}
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn-sm" data-vlocal="${idx}">点歌</button>
+      </div>
+    </div>`;
+  });
+  if (item.url) {
+    const srcLabel = ({ igeba: '爱歌霸 MV', bilibili: 'B站', youtube: 'YouTube' }[item.source] || '在线源');
+    rows.push(`<div class="song-card">
+      <div class="meta">
+        <div class="title">${esc(srcLabel)}：${esc(item.title)}</div>
+        <div class="sub"><span class="badge mv">${esc(srcLabel)}</span><span>云端下载</span></div>
+      </div>
+      <div class="actions">
+        <button class="btn-sm" data-vcloud="1">点歌</button>
+      </div>
+    </div>`);
+  }
+  list.innerHTML = rows.join('');
+  list.querySelectorAll('[data-vlocal]').forEach(b => b.onclick = async () => {
+    const opt = opts[Number(b.dataset.vlocal)];
+    closeVersionModal();
+    await addQueue(opt.id, b);
+  });
+  list.querySelectorAll('[data-vcloud]').forEach(b => b.onclick = async () => {
+    closeVersionModal();
+    await prepareSong(item, triggerBtn || b);
+  });
+  byId('versionModal').classList.add('show');
+}
+
 function renderChoices(el, items) {
   el.innerHTML=items.map((s,i)=>{
+    const opts = s.local_options || [];
+    const hasLocalMv = opts.some(o => o.media_type === 'video') || (!!s.local_song_id && s.local_media_type === 'video');
+    const hasLocalAudio = opts.some(o => o.media_type === 'audio') || (!!s.local_song_id && s.local_media_type === 'audio');
+    const hasLocal = opts.length > 0 || !!s.local_song_id;
+    const totalVersions = opts.length + (s.url ? 1 : 0);
+    const usePicker = opts.length > 0 && totalVersions > 1;
     const local=!!s.local_song_id && !(s.source==='igeba' && s.local_media_type==='audio');
-    const label=local ? (s.local_media_type==='video'?'本地 MV':'本地音频') :
-      ({igeba:'i歌霸 MV',bilibili:'B站',youtube:'YouTube'}[s.source] || 'MV');
-    const pending=!local && tasks.some(t=>t.auto_queue && t.title===s.title && t.source===s.source && isActive(t));
+    const label = hasLocalMv
+      ? (opts.length > 1 ? `本地 MV · ${opts.length}版` : '本地 MV')
+      : hasLocalAudio
+        ? (s.url ? '本地音频 / 爱歌霸' : '本地音频')
+        : ({igeba:'i歌霸 MV',bilibili:'B站',youtube:'YouTube'}[s.source] || 'MV');
+    const pending=!hasLocal && tasks.some(t=>t.auto_queue && t.title===s.title && t.source===s.source && isActive(t));
+    const favLocalId = (opts[0] && opts[0].id) || (local ? s.local_song_id : '');
     return `<div class="song-card">
       <div class="cover">${i+1}</div>
       <div class="meta"><div class="title">${esc(s.title)}</div>
-        <div class="sub">${esc(s.uploader)} <span class="badge ${local?'ai':'mv'}">${label}</span>
+        <div class="sub">${esc(s.uploader)} <span class="badge ${hasLocal?'ai':'mv'}">${label}</span>
         ${s.dual_track_mv ? '<span class="badge ai">双音轨</span>' : s.has_stems ? '<span class="badge ai">伴奏就绪</span>' : ''}
         </div>
       </div>
       <div class="actions">
-        ${local
-          ? `<button class="btn-ghost" data-favorite="${esc(s.local_song_id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>`
+        ${favLocalId
+          ? `<button class="btn-ghost" data-favorite="${esc(favLocalId)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>`
           : `<button class="btn-ghost" data-fav-online="${i}">加歌单</button>`}
         ${local && s.local_media_type==='audio' && !s.has_stems ? `<button class="btn-ghost" data-split="${i}">拆伴奏</button>` : ''}
-        ${local ? orderButton(s.local_song_id) : `<button class="btn-sm" data-pick="${i}" ${pending?'disabled':''}>${pending?'准备中':'点歌'}</button>`}
+        ${usePicker
+          ? `<button class="btn-sm" data-choose="${i}">点歌</button>`
+          : local
+            ? orderButton(s.local_song_id)
+            : `<button class="btn-sm" data-pick="${i}" ${pending?'disabled':''}>${pending?'准备中':'点歌'}</button>`}
       </div>
     </div>`;
   }).join('') || '<div class="empty">没有找到匹配的歌曲，试试歌手名或更短的歌名</div>';
+  el.querySelectorAll('[data-choose]').forEach(b=>b.onclick=()=>openVersionModal(items[b.dataset.choose], b));
   el.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>prepareSong(items[b.dataset.pick],b));
   el.querySelectorAll('[data-fav-online]').forEach(b=>b.onclick=()=>pickOnlineFavorite(items[b.dataset.favOnline]));
   el.querySelectorAll('[data-split]').forEach(b=>b.onclick=()=>separateSong(items[b.dataset.split].local_song_id));

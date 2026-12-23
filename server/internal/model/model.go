@@ -64,18 +64,30 @@ type Task struct {
 	UpdatedAt int64  `json:"updated_at"`
 }
 
+type LocalOption struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	MediaType   string `json:"media_type"`
+	FileName    string `json:"file_name"`
+	FileSize    int64  `json:"file_size"`
+	DualTrackMV bool   `json:"dual_track_mv,omitempty"`
+	HasStems    bool   `json:"has_stems,omitempty"`
+}
+
 type OnlineResult struct {
-	DualTrackMV    bool   `json:"dual_track_mv,omitempty"`
-	HasStems       bool   `json:"has_stems,omitempty"`
-	LocalSongID    string `json:"local_song_id,omitempty"`
-	LocalMediaType string `json:"local_media_type,omitempty"`
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	Uploader       string `json:"uploader"`
-	Duration       int64  `json:"duration"` // seconds
-	Thumbnail      string `json:"thumbnail"`
-	URL            string `json:"url"`
-	Source         string `json:"source"` // "bilibili", "youtube" or "igeba"
+	DualTrackMV    bool          `json:"dual_track_mv,omitempty"`
+	HasStems       bool          `json:"has_stems,omitempty"`
+	LocalSongID    string        `json:"local_song_id,omitempty"`
+	LocalMediaType string        `json:"local_media_type,omitempty"`
+	LocalOptions   []LocalOption `json:"local_options,omitempty"`
+	ID             string        `json:"id"`
+	Title          string        `json:"title"`
+	Uploader       string        `json:"uploader"`
+	Duration       int64         `json:"duration"` // seconds
+	Thumbnail      string        `json:"thumbnail"`
+	URL            string        `json:"url"`
+	Source         string        `json:"source"` // "bilibili", "youtube" or "igeba"
 }
 
 type Settings struct {

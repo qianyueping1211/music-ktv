@@ -52,15 +52,16 @@ type Playlist struct {
 }
 
 type PlaylistSong struct {
-	LocalMediaType string `json:"local_media_type,omitempty"`
-	Number         string `json:"number"`
-	Title          string `json:"title"`
-	Artist         string `json:"artist"`
-	Language       string `json:"language"`
-	Duration       int    `json:"duration"`
-	Version        string `json:"version,omitempty"`
-	LocalSongID    string `json:"local_song_id,omitempty"`
-	HasStems       bool   `json:"has_stems,omitempty"`
+	LocalMediaType string              `json:"local_media_type,omitempty"`
+	LocalOptions   []model.LocalOption `json:"local_options,omitempty"`
+	Number         string              `json:"number"`
+	Title          string              `json:"title"`
+	Artist         string              `json:"artist"`
+	Language       string              `json:"language"`
+	Duration       int                 `json:"duration"`
+	Version        string              `json:"version,omitempty"`
+	LocalSongID    string              `json:"local_song_id,omitempty"`
+	HasStems       bool                `json:"has_stems,omitempty"`
 }
 
 func Open(catalogDir string) *Service {
@@ -334,15 +335,73 @@ var artistSeparators = strings.NewReplacer("/", "", "、", "", "&", "", "／", "
 
 var (
 	catalogGenreSuffix = regexp.MustCompile(`-(国语|粤语|闽南语|英语|日语|韩语)-.*$`)
-	catalogDescTag     = regexp.MustCompile(`(?i)\s*[\(（](?:高清|超清|蓝光|标清|演唱会|演唱会版|现场|现场版|原版|正式版|完整版|高清版|修复版|重制版|纯享版|国语|粤语|闽南语|国语版|粤语版|mv|mtv|ktv|hd|sd|4k|1080p|720p|\d+)[\)）]`)
+	catalogParenTag    = regexp.MustCompile(`\s*[\(（][^\)）]+[\)）]`)
 	catalogBracketTag  = regexp.MustCompile(`\[[^\]]*\]`)
 )
 
 func stripCatalogDesc(title string) string {
 	s := catalogGenreSuffix.ReplaceAllString(title, "")
 	s = catalogBracketTag.ReplaceAllString(s, "")
-	s = catalogDescTag.ReplaceAllString(s, "")
-	return strings.TrimSpace(s)
+	s = catalogParenTag.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return strings.TrimSpace(title)
+	}
+	return s
+}
+
+func toLocalOption(song model.Song) model.LocalOption {
+	var size int64
+	fileName := ""
+	if song.FilePath != "" {
+		fileName = filepath.Base(song.FilePath)
+		if info, err := os.Stat(song.FilePath); err == nil {
+			size = info.Size()
+		}
+	}
+	return model.LocalOption{
+		ID:          song.ID,
+		Title:       song.Title,
+		Artist:      song.Artist,
+		MediaType:   song.MediaType,
+		FileName:    fileName,
+		FileSize:    size,
+		DualTrackMV: song.DualTrackMV,
+		HasStems:    song.HasStems,
+	}
+}
+
+func collectLocalOptions(primary, secondary []model.Song) []model.LocalOption {
+	if len(primary) == 0 && len(secondary) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(primary)+len(secondary))
+	all := make([]model.Song, 0, len(primary)+len(secondary))
+	for _, list := range [][]model.Song{primary, secondary} {
+		for _, s := range list {
+			if seen[s.ID] {
+				continue
+			}
+			seen[s.ID] = true
+			all = append(all, s)
+		}
+	}
+	// Videos (dual-track first) before audio tracks.
+	sort.SliceStable(all, func(i, j int) bool {
+		vi, vj := all[i].MediaType == "video", all[j].MediaType == "video"
+		if vi != vj {
+			return vi
+		}
+		if vi && all[i].DualTrackMV != all[j].DualTrackMV {
+			return all[i].DualTrackMV
+		}
+		return false
+	})
+	opts := make([]model.LocalOption, 0, len(all))
+	for _, s := range all {
+		opts = append(opts, toLocalOption(s))
+	}
+	return opts
 }
 
 func localKey(title, artist string) string {
@@ -353,19 +412,18 @@ func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSon
 	if err != nil {
 		return []PlaylistSong{}
 	}
-	index := make(map[string]model.Song, len(localSongs))
-	fuzzy := make(map[string]model.Song, len(localSongs))
+	exactIdx := make(map[string][]model.Song, len(localSongs))
+	fuzzyIdx := make(map[string][]model.Song, len(localSongs))
+	titleOnlyIdx := make(map[string][]model.Song, len(localSongs))
 	for _, song := range localSongs {
-		key := localKey(song.Title, song.Artist)
-		if _, found := index[key]; !found {
-			index[key] = song
-		}
+		ekey := localKey(song.Title, song.Artist)
+		exactIdx[ekey] = append(exactIdx[ekey], song)
 		if base := stripCatalogDesc(song.Title); base != "" {
 			fkey := localKey(base, song.Artist)
-			if _, found := fuzzy[fkey]; !found {
-				fuzzy[fkey] = song
-			}
+			fuzzyIdx[fkey] = append(fuzzyIdx[fkey], song)
 		}
+		tkey := localKey(song.Title, "")
+		titleOnlyIdx[tkey] = append(titleOnlyIdx[tkey], song)
 	}
 	defer rows.Close()
 
@@ -375,17 +433,17 @@ func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSon
 		if err := rows.Scan(&ps.Number, &ps.Title, &ps.Artist, &ps.Language, &ps.Duration, &ps.Version); err != nil {
 			continue
 		}
-		m, ok := index[localKey(ps.Title, ps.Artist)]
-		if !ok {
-			m, ok = fuzzy[localKey(stripCatalogDesc(ps.Title), ps.Artist)]
+		exact := exactIdx[localKey(ps.Title, ps.Artist)]
+		fuzzy := fuzzyIdx[localKey(stripCatalogDesc(ps.Title), ps.Artist)]
+		opts := collectLocalOptions(exact, fuzzy)
+		if len(opts) == 0 {
+			opts = collectLocalOptions(titleOnlyIdx[localKey(ps.Title, "")], nil)
 		}
-		if !ok {
-			m, ok = index[localKey(ps.Title, "")]
-		}
-		if ok {
-			ps.LocalSongID = m.ID
-			ps.LocalMediaType = m.MediaType
-			ps.HasStems = m.HasStems || m.DualTrackMV
+		if len(opts) > 0 {
+			ps.LocalOptions = opts
+			ps.LocalSongID = opts[0].ID
+			ps.LocalMediaType = opts[0].MediaType
+			ps.HasStems = opts[0].HasStems || opts[0].DualTrackMV
 		}
 		items = append(items, ps)
 	}
@@ -404,37 +462,36 @@ func upgradeAvatarURL(u string) string {
 
 // MarkLocalResults preserves CatalogSongs ordering (preferred MV first).
 func MarkLocalResults(items []model.OnlineResult, songs []model.Song) {
-	byURL := make(map[string]int)
-	bySong := make(map[string]int)
-	byBase := make(map[string]int)
-	for i, song := range songs {
-		if song.SourceURL != "" && byURL[song.SourceURL] == 0 {
-			byURL[song.SourceURL] = i + 1
+	byURL := make(map[string]model.Song)
+	bySong := make(map[string][]model.Song)
+	byBase := make(map[string][]model.Song)
+	for _, song := range songs {
+		if song.SourceURL != "" {
+			if _, ok := byURL[song.SourceURL]; !ok {
+				byURL[song.SourceURL] = song
+			}
 		}
 		if strings.TrimSpace(song.Artist) != "" {
 			key := localKey(song.Title, song.Artist)
-			if bySong[key] == 0 {
-				bySong[key] = i + 1
-			}
+			bySong[key] = append(bySong[key], song)
 			if base := stripCatalogDesc(song.Title); base != "" {
 				bkey := localKey(base, song.Artist)
-				if byBase[bkey] == 0 {
-					byBase[bkey] = i + 1
-				}
+				byBase[bkey] = append(byBase[bkey], song)
 			}
 		}
 	}
 	for i, item := range items {
-		pos := byURL[item.URL]
-		if pos == 0 {
-			pos = bySong[localKey(item.Title, item.Uploader)]
+		var exact []model.Song
+		if s, ok := byURL[item.URL]; ok {
+			exact = append(exact, s)
 		}
-		if pos == 0 {
-			pos = byBase[localKey(stripCatalogDesc(item.Title), item.Uploader)]
-		}
-		if pos > 0 {
-			items[i].LocalSongID = songs[pos-1].ID
-			items[i].LocalMediaType = songs[pos-1].MediaType
+		exact = append(exact, bySong[localKey(item.Title, item.Uploader)]...)
+		fuzzy := byBase[localKey(stripCatalogDesc(item.Title), item.Uploader)]
+		opts := collectLocalOptions(exact, fuzzy)
+		if len(opts) > 0 {
+			items[i].LocalOptions = opts
+			items[i].LocalSongID = opts[0].ID
+			items[i].LocalMediaType = opts[0].MediaType
 		}
 	}
 }
