@@ -67,6 +67,14 @@ func TestKTVExportName(t *testing.T) {
 	if title != "坠落 (Live)" || artist != "蔡健雅" {
 		t.Fatal(title, artist, language)
 	}
+	title, artist, language = parseKTV("陈奕迅-浮夸(高清)(演唱会)-粤语-流行歌曲 (2)")
+	if title != "浮夸" || artist != "陈奕迅" || language != "粤语" {
+		t.Fatalf("got title=%q artist=%q lang=%q", title, artist, language)
+	}
+	title, artist, _ = parseKTV("陈奕迅-十年(现场版)")
+	if title != "十年" || artist != "陈奕迅" {
+		t.Fatalf("got title=%q artist=%q", title, artist)
+	}
 }
 
 func TestScanIncremental(t *testing.T) {

@@ -12,14 +12,20 @@ func TestMarkLocalResults(t *testing.T) {
 	songs := []model.Song{
 		{ID: "mv", Title: "晴天", Artist: "周杰伦", MediaType: "video"},
 		{ID: "audio", Title: "晴天", Artist: "周杰伦", MediaType: "audio", SourceURL: "song:1"},
+		{ID: "fukua", Title: "浮夸(高清)(演唱会)-粤语-流行歌曲 (2)", Artist: "陈奕迅", MediaType: "video"},
+		{ID: "shinian", Title: "十年(现场版)", Artist: "陈奕迅", MediaType: "video"},
 	}
 	items := []model.OnlineResult{
 		{Title: "晴 天", Uploader: "周杰伦"},
 		{Title: "晴天", Uploader: "其他歌手"},
 		{Title: "不同标题", URL: "song:1"},
+		{Title: "浮夸", Uploader: "陈奕迅"},
+		{Title: "十年", Uploader: "陈奕迅"},
 	}
 	MarkLocalResults(items, songs)
-	if items[0].LocalSongID != "mv" || items[0].LocalMediaType != "video" || items[1].LocalSongID != "" || items[2].LocalSongID != "audio" {
+	if items[0].LocalSongID != "mv" || items[0].LocalMediaType != "video" ||
+		items[1].LocalSongID != "" || items[2].LocalSongID != "audio" ||
+		items[3].LocalSongID != "fukua" || items[4].LocalSongID != "shinian" {
 		t.Fatalf("unexpected local matches: %+v", items)
 	}
 }

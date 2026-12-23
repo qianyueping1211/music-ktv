@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -331,6 +332,19 @@ func (s *Service) SingerSongs(number string, local []model.Song) []PlaylistSong 
 
 var artistSeparators = strings.NewReplacer("/", "", "、", "", "&", "", "／", "", ",", "", "，", "")
 
+var (
+	catalogGenreSuffix = regexp.MustCompile(`-(国语|粤语|闽南语|英语|日语|韩语)-.*$`)
+	catalogDescTag     = regexp.MustCompile(`(?i)\s*[\(（](?:高清|超清|蓝光|标清|演唱会|演唱会版|现场|现场版|原版|正式版|完整版|高清版|修复版|重制版|纯享版|国语|粤语|闽南语|国语版|粤语版|mv|mtv|ktv|hd|sd|4k|1080p|720p|\d+)[\)）]`)
+	catalogBracketTag  = regexp.MustCompile(`\[[^\]]*\]`)
+)
+
+func stripCatalogDesc(title string) string {
+	s := catalogGenreSuffix.ReplaceAllString(title, "")
+	s = catalogBracketTag.ReplaceAllString(s, "")
+	s = catalogDescTag.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
 func localKey(title, artist string) string {
 	return normalizeKey(title) + "|" + artistSeparators.Replace(normalizeKey(artist))
 }
@@ -340,10 +354,17 @@ func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSon
 		return []PlaylistSong{}
 	}
 	index := make(map[string]model.Song, len(localSongs))
+	fuzzy := make(map[string]model.Song, len(localSongs))
 	for _, song := range localSongs {
 		key := localKey(song.Title, song.Artist)
 		if _, found := index[key]; !found {
 			index[key] = song
+		}
+		if base := stripCatalogDesc(song.Title); base != "" {
+			fkey := localKey(base, song.Artist)
+			if _, found := fuzzy[fkey]; !found {
+				fuzzy[fkey] = song
+			}
 		}
 	}
 	defer rows.Close()
@@ -355,6 +376,9 @@ func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSon
 			continue
 		}
 		m, ok := index[localKey(ps.Title, ps.Artist)]
+		if !ok {
+			m, ok = fuzzy[localKey(stripCatalogDesc(ps.Title), ps.Artist)]
+		}
 		if !ok {
 			m, ok = index[localKey(ps.Title, "")]
 		}
@@ -382,19 +406,31 @@ func upgradeAvatarURL(u string) string {
 func MarkLocalResults(items []model.OnlineResult, songs []model.Song) {
 	byURL := make(map[string]int)
 	bySong := make(map[string]int)
+	byBase := make(map[string]int)
 	for i, song := range songs {
 		if song.SourceURL != "" && byURL[song.SourceURL] == 0 {
 			byURL[song.SourceURL] = i + 1
 		}
-		key := localKey(song.Title, song.Artist)
-		if strings.TrimSpace(song.Artist) != "" && bySong[key] == 0 {
-			bySong[key] = i + 1
+		if strings.TrimSpace(song.Artist) != "" {
+			key := localKey(song.Title, song.Artist)
+			if bySong[key] == 0 {
+				bySong[key] = i + 1
+			}
+			if base := stripCatalogDesc(song.Title); base != "" {
+				bkey := localKey(base, song.Artist)
+				if byBase[bkey] == 0 {
+					byBase[bkey] = i + 1
+				}
+			}
 		}
 	}
 	for i, item := range items {
 		pos := byURL[item.URL]
 		if pos == 0 {
 			pos = bySong[localKey(item.Title, item.Uploader)]
+		}
+		if pos == 0 {
+			pos = byBase[localKey(stripCatalogDesc(item.Title), item.Uploader)]
 		}
 		if pos > 0 {
 			items[i].LocalSongID = songs[pos-1].ID

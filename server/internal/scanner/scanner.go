@@ -490,13 +490,15 @@ func SongIDFromPath(p string) string {
 // Library exports use Artist-Title [1080P]-Language-Genre. Keep editions in the display title.
 var ktvSuffix = regexp.MustCompile(`(?i)\s*\[(?:[0-9]{3,4}p|[248]k|hd|sd)\](?:-([^-]+)(?:-.*)?)?$`)
 
-var genreSuffix = regexp.MustCompile(`-(国语|粤语|闽南语|英语|日语|韩语)-(流行|摇滚|民歌|经典|舞曲|儿歌|其他)$`)
+var genreSuffix = regexp.MustCompile(`-(国语|粤语|闽南语|英语|日语|韩语)-(?:流行|摇滚|民歌|经典|舞曲|儿歌|其他|影视|戏曲|轻音乐|合唱)[^-]*$`)
+
+var ktvDescTag = regexp.MustCompile(`(?i)\s*[\(（](?:高清|超清|蓝光|标清|演唱会|演唱会版|现场|现场版|原版|正式版|完整版|高清版|修复版|重制版|纯享版|国语|粤语|闽南语|国语版|粤语版|mv|mtv|ktv|hd|sd|4k|1080p|720p|\d+)[\)）]`)
 
 func parseKTV(base string) (title, artist, language string) {
 	cleaned := cleanDisplayTitle(base)
 	if tags := genreSuffix.FindStringSubmatch(cleaned); tags != nil {
 		language = tags[1]
-		cleaned = strings.TrimSuffix(cleaned, tags[0])
+		cleaned = strings.TrimSpace(strings.TrimSuffix(cleaned, tags[0]))
 	}
 	if loc := ktvSuffix.FindStringSubmatchIndex(cleaned); loc != nil {
 		if loc[2] >= 0 {
@@ -506,12 +508,15 @@ func parseKTV(base string) (title, artist, language string) {
 	}
 	if strings.Contains(cleaned, " - ") {
 		title, artist = ParseFilename(cleaned)
-		return
+	} else if a, t, ok := strings.Cut(cleaned, "-"); ok && strings.TrimSpace(t) != "" && strings.TrimSpace(a) != "" {
+		title, artist = strings.TrimSpace(t), strings.TrimSpace(a)
+	} else {
+		title = cleaned
 	}
-	if a, t, ok := strings.Cut(cleaned, "-"); ok && strings.TrimSpace(t) != "" && strings.TrimSpace(a) != "" {
-		return strings.TrimSpace(t), strings.TrimSpace(a), language
+	if stripped := strings.TrimSpace(ktvDescTag.ReplaceAllString(title, "")); stripped != "" {
+		title = stripped
 	}
-	return cleaned, "", language
+	return title, artist, language
 }
 
 func ParseFilename(base string) (title, artist string) {
