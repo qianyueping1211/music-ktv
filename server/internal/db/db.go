@@ -278,7 +278,7 @@ const songOrder = `(source='local_ktv' AND media_type='video') DESC,
 
 // Catalog matching needs every title and artist, including tracks beyond the first page.
 func (s *Store) CatalogSongs() ([]model.Song, error) {
-	rows, err := s.db.Query(`SELECT id,title,artist,has_stems,dual_track_mv,media_type,source_url FROM songs ORDER BY ` + songOrder)
+	rows, err := s.db.Query(`SELECT id,title,artist,file_path,has_stems,dual_track_mv,media_type,source_url FROM songs ORDER BY ` + songOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +286,7 @@ func (s *Store) CatalogSongs() ([]model.Song, error) {
 	var songs []model.Song
 	for rows.Next() {
 		var song model.Song
-		if err := rows.Scan(&song.ID, &song.Title, &song.Artist, &song.HasStems, &song.DualTrackMV, &song.MediaType, &song.SourceURL); err != nil {
+		if err := rows.Scan(&song.ID, &song.Title, &song.Artist, &song.FilePath, &song.HasStems, &song.DualTrackMV, &song.MediaType, &song.SourceURL); err != nil {
 			return nil, err
 		}
 		songs = append(songs, song)

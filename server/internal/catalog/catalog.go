@@ -422,8 +422,10 @@ func matchRows(rows *sql.Rows, err error, localSongs []model.Song) []PlaylistSon
 			fkey := localKey(base, song.Artist)
 			fuzzyIdx[fkey] = append(fuzzyIdx[fkey], song)
 		}
-		tkey := localKey(song.Title, "")
-		titleOnlyIdx[tkey] = append(titleOnlyIdx[tkey], song)
+		if strings.TrimSpace(song.Artist) == "" {
+			tkey := localKey(song.Title, "")
+			titleOnlyIdx[tkey] = append(titleOnlyIdx[tkey], song)
+		}
 	}
 	defer rows.Close()
 

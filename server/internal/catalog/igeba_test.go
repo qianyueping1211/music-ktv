@@ -5,6 +5,7 @@ import (
 	"github.com/musicktv/music-ktv/server/internal/model"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -70,7 +71,7 @@ func TestIgebaSnapshot(t *testing.T) {
 		}
 		t.Log(q, items[0])
 		exact, err := s.Igeba(items[0].ID, true)
-		if err != nil || len(exact) != 1 || exact[0] != items[0] {
+		if err != nil || len(exact) != 1 || !reflect.DeepEqual(exact[0], items[0]) {
 			t.Fatal("invalid lookup", err)
 		}
 	}
