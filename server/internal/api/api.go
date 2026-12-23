@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
@@ -60,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/songs", s.handleListSongs)
 	mux.HandleFunc("GET /api/songs/{id}", s.handleGetSong)
 	mux.HandleFunc("POST /api/songs/{id}/separate", s.handleSeparateSong)
+	mux.HandleFunc("POST /api/songs/{id}/archive", s.handleArchiveSong)
 
 	mux.HandleFunc("GET /api/favorites", s.handleFavorites)
 	mux.HandleFunc("POST /api/favorites", s.handleFavoriteName)
@@ -547,6 +549,37 @@ func (s *Server) handleSeparateSong(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Server) handleArchiveSong(w http.ResponseWriter, r *http.Request) {
+	song, err := s.store.GetSong(r.PathValue("id"))
+	if err != nil || song == nil {
+		writeErr(w, http.StatusNotFound, "歌曲不存在")
+		return
+	}
+	var body struct {
+		Artist string `json:"artist"`
+		Title  string `json:"title"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	archived, err := s.scanner.ArchiveToKTV(song, body.Artist, body.Title)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, scanner.ErrAlreadyInKTV) || errors.Is(err, scanner.ErrNotInDownloads) || errors.Is(err, scanner.ErrKTVDirUnset) {
+			status = http.StatusBadRequest
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	s.room.BroadcastEvent("library_updated", map[string]any{"archived_id": archived.ID})
+	s.room.BroadcastEvent("favorites_updated", map[string]any{"song_id": archived.ID, "title": archived.Title})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"song":      archived,
+		"file_path": archived.FilePath,
+	})
 }
 
 func (s *Server) enqueueSeparation(song *model.Song) (model.Task, error) {

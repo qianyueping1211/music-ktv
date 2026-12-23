@@ -107,3 +107,55 @@ func TestScanIncremental(t *testing.T) {
 		t.Fatalf("expected 2 songs kept after incremental scan, got %d (err=%v)", total, err)
 	}
 }
+
+func TestArchiveToKTV(t *testing.T) {
+	root := t.TempDir()
+	store, err := db.Open(filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ktv := filepath.Join(root, "KTV")
+	downloads := filepath.Join(root, "downloads")
+	if err := os.MkdirAll(ktv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dlFile := filepath.Join(downloads, "魅力校园 - 《倾听风语》展演 [bilibili] [DUAL].mp4")
+	if err := os.WriteFile(dlFile, []byte("video-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sc := New(store, nil, ktv, "", downloads, t.TempDir())
+	orig, err := sc.IndexFile(dlFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plID, err := store.SaveFavoriteName(0, "合唱")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetFavoriteSong(plID, orig.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	archived, err := sc.ArchiveToKTV(orig, "魅力校园", "倾听风语")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(ktv, "魅力校园", "魅力校园 - 倾听风语.mp4")
+	if archived.FilePath != wantPath || archived.Source != "local_ktv" {
+		t.Fatalf("unexpected archived song: %+v", archived)
+	}
+	if _, err := os.Stat(dlFile); !os.IsNotExist(err) {
+		t.Fatalf("source download file still exists: %v", err)
+	}
+	if old, _ := store.GetSong(orig.ID); old != nil {
+		t.Fatalf("old download song row still in DB: %+v", old)
+	}
+	favs, err := store.Favorites()
+	if err != nil || len(favs) != 1 || len(favs[0].Songs) != 1 || favs[0].Songs[0].FilePath != wantPath || !favs[0].Songs[0].Available {
+		t.Fatalf("favorite did not relink to archived KTV path: %+v (err=%v)", favs, err)
+	}
+}

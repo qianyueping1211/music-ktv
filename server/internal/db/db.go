@@ -212,6 +212,11 @@ func (s *Store) ExistingSongIDs() (map[string]bool, error) {
 	return ids, rows.Err()
 }
 
+func (s *Store) DeleteSong(id string) error {
+	_, err := s.db.Exec(`DELETE FROM songs WHERE id = ?`, id)
+	return err
+}
+
 func (s *Store) DeleteMissingSongs(existingIDs map[string]bool) error {
 	rows, err := s.db.Query(`SELECT id FROM songs`)
 	if err != nil {

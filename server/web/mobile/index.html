@@ -502,6 +502,7 @@ async function loadFavorites() {
             ${song.file_path ? `<div class="sub" style="font-size:11px;opacity:.6;word-break:break-all;">${esc(song.file_path.replace(/^\/data\/ktv\//, 'KTV/').replace(/^\/data\/music\//, '音乐/').replace(/^\/data\/downloads\//, '下载/'))}</div>` : ''}
           </div>
           <div class="actions">
+            ${song.available && song.file_path && song.file_path.startsWith('/data/downloads/') ? `<button class="btn-ghost" onclick="archiveToKtv('${esc(song.id)}','${esc(song.artist || '')}','${esc(song.title || '')}')">转存KTV</button>` : ''}
             ${song.available ? orderButton(song.id) : ''}
             <button class="btn-ghost" data-favorite="${esc(song.id)}" onclick="removeFavorite(${list.id}, this.dataset.favorite)">移除</button>
           </div>
@@ -599,6 +600,22 @@ async function removeFavorite(playlistId, songId) {
   } catch (e) { toast(e.message); }
 }
 
+async function archiveToKtv(songId, defaultArtist = '', defaultTitle = '') {
+  const artist = prompt('转存到 KTV 的「歌手文件夹名」（留空自动）：', defaultArtist || '');
+  if (artist === null) return;
+  const title = prompt('转存后的「歌名」（留空保持原名）：', defaultTitle || '');
+  if (title === null) return;
+  try {
+    const res = await api('/api/songs/' + encodeURIComponent(songId) + '/archive', {
+      method: 'POST',
+      body: JSON.stringify({ artist: artist.trim(), title: title.trim() })
+    });
+    toast('已转存到 KTV：' + (res.file_path || '').replace(/^\/data\/ktv\//, 'KTV/'));
+    loadFavorites().catch(() => {});
+    refreshSongs();
+  } catch (e) { toast(e.message); }
+}
+
 async function loadLocalSongs(q = '', offset = 0) {
   const more = document.getElementById('moreLocal');
   more.hidden = true;
@@ -631,6 +648,7 @@ async function loadLocalSongs(q = '', offset = 0) {
           </div>
         </div>
         <div class="actions">
+          ${s.source && s.source !== 'local_ktv' && s.source !== 'local' ? `<button class="btn-ghost" onclick="archiveToKtv('${esc(s.id)}','${esc(s.artist || '')}','${esc(s.title || '')}')">转存KTV</button>` : ''}
           ${s.media_type === 'audio' ? `<button class="btn-ghost" onclick="openLyricModal('${s.id}', '${esc(s.title)}', '${esc(s.artist || '')}')">${s.has_lyrics ? '换词' : '搜词'}</button>` : ''}
           ${s.media_type === 'audio' && !s.has_stems && !s.dual_track_mv ? `<button class="btn-ghost" onclick="separateSong('${s.id}')">拆伴奏</button>` : ''}
           <button class="btn-ghost" data-favorite="${esc(s.id)}" onclick="pickFavorite(this.dataset.favorite)">加歌单</button>

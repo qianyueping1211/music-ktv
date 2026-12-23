@@ -149,6 +149,7 @@ async function refresh() {
       const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
       const active = t.status === 'queued' || t.status === 'running';
       const failed = t.status === 'failed';
+      const canArchive = t.type === 'download' && t.status === 'completed' && t.song_id && t.source !== 'igeba';
       return `
       <div class="task">
         <div class="task-main">
@@ -160,6 +161,7 @@ async function refresh() {
           <span class="pct">${pct}%</span>
           ${active ? `<button class="danger sm" onclick="cancelTask('${esc(t.id)}')">取消</button>` : ''}
           ${failed ? `<button class="sm" onclick="retryTask('${esc(t.id)}')">重试</button>` : ''}
+          ${canArchive ? `<button class="sm" onclick="archiveSong('${esc(t.song_id)}', '${esc(t.title || '')}')">转存 KTV</button>` : ''}
           ${!active ? `<button class="secondary sm" onclick="deleteTask('${esc(t.id)}')">删除</button>` : ''}
         </div>
       </div>`;
@@ -188,6 +190,24 @@ async function deleteTask(id) {
 }
 async function clearFinishedTasks() {
   await fetch('/api/tasks', { method: 'DELETE' });
+  refresh();
+}
+async function archiveSong(songId, defaultTitle = '') {
+  const artist = prompt('请输入转存到 KTV 后的「歌手文件夹名」（留空则自动使用歌曲原歌手）：', '');
+  if (artist === null) return;
+  const title = prompt('请输入转存后的「歌名」（留空保持原名）：', defaultTitle);
+  if (title === null) return;
+  const r = await fetch('/api/songs/' + encodeURIComponent(songId) + '/archive', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artist: artist.trim(), title: title.trim() })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    alert(d.error || '转存失败');
+    return;
+  }
+  alert('已转存到 KTV 并入库：\n' + (d.file_path || ''));
   refresh();
 }
 
